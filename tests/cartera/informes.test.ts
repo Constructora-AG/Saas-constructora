@@ -161,3 +161,10 @@ test("el informe anterior es el más reciente antes del periodo, aunque falten m
   assert.equal(informeAnterior(xs, "2026-07-01")?.periodo, "2026-06-01");
   assert.equal(informeAnterior(xs, "2026-06-01"), null);
 });
+
+test("el adjunto máximo cabe en el límite de 4,5 MB de Vercel con margen para el resto del informe", async () => {
+  const { MAX_ADJUNTO_INFORME_BYTES, MAX_DATAURL_INFORME } = await import("../../lib/cartera/informes");
+  const base64 = Math.ceil(MAX_ADJUNTO_INFORME_BYTES / 3) * 4;
+  assert.ok(MAX_DATAURL_INFORME >= base64, "un archivo del tamaño máximo debe pasar la validación del servidor");
+  assert.ok(MAX_DATAURL_INFORME + 200_000 < 4.5 * 1000 * 1000, "el cuerpo completo debe quedar por debajo de 4,5 MB");
+});

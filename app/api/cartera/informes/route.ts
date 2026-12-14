@@ -5,6 +5,8 @@ import { puedeVer } from "@/lib/auth/modulos";
 import { limpiarAdjunto } from "@/lib/aaa/prefacturas";
 import {
   COLUMNAS_LISTA,
+  MAX_DATAURL_INFORME,
+  TEXTO_LIMITE_ADJUNTO,
   faltantesParaEnviar,
   limpiarCifras,
   limpiarMoraDestacada,
@@ -51,6 +53,8 @@ function contenido(b: Record<string, unknown>) {
   if (b.analisis !== undefined) out.analisis = limpiarTextoLargo(b.analisis);
   if (b.recomendaciones !== undefined) out.recomendaciones = limpiarTextoLargo(b.recomendaciones);
   const adjunto = limpiarAdjunto(b.adjunto);
+  // Límite propio del informe (más bajo que el de prefacturas): ver MAX_ADJUNTO_INFORME_BYTES.
+  if (adjunto && adjunto.dataUrl.length > MAX_DATAURL_INFORME) throw new Error(`El adjunto es demasiado grande (${TEXTO_LIMITE_ADJUNTO}).`);
   if (adjunto !== undefined) out.adjunto = adjunto;
   return out;
 }

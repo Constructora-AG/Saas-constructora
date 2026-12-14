@@ -95,9 +95,9 @@ export function ResumenTabla({ resumen, caption, pendientes = [] }: { resumen: R
   );
 }
 
-// ── Adjuntos (mismo método que prefacturas: dataUrl en la base, ~4 MB) ──
+// ── Adjuntos (dataUrl en la base; límite en lib/cartera/informes.ts) ──
 
-export const MAX_ADJUNTO_BYTES = 4 * 1024 * 1024;
+export { MAX_ADJUNTO_INFORME_BYTES as MAX_ADJUNTO_BYTES, TEXTO_LIMITE_ADJUNTO } from "@/lib/cartera/informes";
 
 export function leerArchivo(f: File): Promise<AdjuntoInforme> {
   return new Promise((res, rej) => {

@@ -22,7 +22,7 @@ import {
   type ProyectoInforme,
   type SeparacionInforme,
 } from "@/lib/cartera/informes";
-import { COP, MAX_ADJUNTO_BYTES, ResumenTabla, abrirAdjunto, leerArchivo } from "./comun";
+import { COP, MAX_ADJUNTO_BYTES, ResumenTabla, TEXTO_LIMITE_ADJUNTO, abrirAdjunto, leerArchivo } from "./comun";
 
 export interface ClienteCartera {
   prospect_id: string;
@@ -390,12 +390,12 @@ export function InformeForm({
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (!f) return;
-                if (f.size > MAX_ADJUNTO_BYTES) { setError("El archivo supera 4 MB. Expórtalo en PDF o comprime las imágenes."); e.target.value = ""; return; }
+                if (f.size > MAX_ADJUNTO_BYTES) { setError(`El archivo es demasiado grande (${TEXTO_LIMITE_ADJUNTO}). Expórtalo en PDF o comprime las imágenes.`); e.target.value = ""; return; }
                 marcar();
                 try { setAdjunto(await leerArchivo(f)); } catch (err) { setError(err instanceof Error ? err.message : "No se pudo leer el archivo"); }
               }} />
           )}
-          <span className="muted" style={{ fontSize: 11.5 }}>PDF, imagen, PowerPoint o Excel · máximo 4 MB.</span>
+          <span className="muted" style={{ fontSize: 11.5 }}>PDF, imagen, PowerPoint o Excel · {TEXTO_LIMITE_ADJUNTO}.</span>
         </div>
       </section>
 

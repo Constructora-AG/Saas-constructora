@@ -61,6 +61,15 @@ export interface MoraDestacada {
   valor: number;
 }
 
+// ── Límite del adjunto ──────────────────────────────────────────────
+// El adjunto viaja en base64 dentro del JSON del informe (+33 % de tamaño) y
+// Vercel rechaza cuerpos de más de 4,5 MB con un 413 antes de llegar a la API.
+// 3 MB de archivo ≈ 4,2 MB en base64: deja margen para cifras y textos.
+export const MAX_ADJUNTO_INFORME_BYTES = 3 * 1024 * 1024;
+/** Largo máximo del dataUrl equivalente (base64 + cabecera `data:...;base64,`). */
+export const MAX_DATAURL_INFORME = Math.ceil(MAX_ADJUNTO_INFORME_BYTES / 3) * 4 + 256;
+export const TEXTO_LIMITE_ADJUNTO = "máximo 3 MB";
+
 export interface AdjuntoInforme {
   name: string;
   type: string;

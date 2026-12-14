@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ConfirmarEliminacion } from "@/app/components/ConfirmarEliminacion";
 import {
   EVENTO_INFORMES,
+  TEXTO_LIMITE_ADJUNTO,
   calcularResumen,
   informeAnterior,
   nombrePeriodo,
@@ -31,6 +32,8 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
   const body = (await res.json().catch(() => ({}))) as T & { error?: string; faltan?: string[] };
   if (!res.ok) {
+    // Vercel corta los cuerpos de más de 4,5 MB antes de llegar a la API (respuesta sin JSON).
+    if (res.status === 413) throw new Error(`El informe no se guardó: el adjunto es demasiado grande. Quítalo o súbelo comprimido (${TEXTO_LIMITE_ADJUNTO}) y vuelve a guardar.`);
     const extra = body.faltan?.length ? `: ${body.faltan.join("; ")}` : "";
     throw new Error((body.error ?? `Error ${res.status}`) + extra);
   }
