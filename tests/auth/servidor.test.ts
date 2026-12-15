@@ -25,9 +25,12 @@ const query = {
   },
 };
 
+let supabaseSinConfigurar = false;
+
 mock.module("@/lib/supabase/server", {
   namedExports: {
-    supabaseServer: async () => ({ auth: { getUser: async () => ({ data: { user: authenticatedUser } }) } }),
+    supabaseServer: async () =>
+      supabaseSinConfigurar ? null : { auth: { getUser: async () => ({ data: { user: authenticatedUser } }) } },
     supabaseAdmin: () => ({ from: () => query }),
   },
 });
@@ -92,3 +95,23 @@ test("un perfil con rol inválido no obtiene permisos aunque tenga sesión", asy
   };
 });
 
+test("sin Supabase, el superadmin demo solo existe fuera de producción", async () => {
+  const { exigirModulo, esRespuestaAutorizacion, usuarioServidor } = await auth();
+  const entornoOriginal = process.env.NODE_ENV;
+  supabaseSinConfigurar = true;
+  try {
+    Object.assign(process.env, { NODE_ENV: "development" });
+    assert.equal((await usuarioServidor())?.rol, "superadmin");
+
+    Object.assign(process.env, { NODE_ENV: "production" });
+    assert.equal(await usuarioServidor(), null);
+    const respuesta = await exigirModulo("cartera");
+    assert.equal(esRespuestaAutorizacion(respuesta), true);
+    if (respuesta instanceof NextResponse) assert.equal(respuesta.status, 401);
+  } finally {
+    supabaseSinConfigurar = false;
+    // process.env convierte undefined en el texto "undefined": se borra en su lugar.
+    if (entornoOriginal === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
+    else Object.assign(process.env, { NODE_ENV: entornoOriginal });
+  }
+});

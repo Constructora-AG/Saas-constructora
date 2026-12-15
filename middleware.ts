@@ -7,7 +7,8 @@
 //               cada ruta valida su CARTERA_SYNC_SECRET por su cuenta;
 //               /api/mcp valida su propio MCP_TOKEN)
 // Si Supabase NO está configurado (patrón supabaseConfigured de lib/demo),
-// deja pasar todo: modo demo para no romper el desarrollo local.
+// en desarrollo deja pasar todo (modo demo); en producción responde 503,
+// porque las rutas siguen teniendo la service role y quedarían abiertas.
 // ════════════════════════════════════════════════════════════════════
 
 import { createServerClient } from "@supabase/ssr";
@@ -23,7 +24,19 @@ function supabaseConfigured(): boolean {
 }
 
 export async function middleware(req: NextRequest) {
-  if (!supabaseConfigured()) return NextResponse.next(); // modo demo
+  if (!supabaseConfigured()) {
+    if (process.env.NODE_ENV !== "production") return NextResponse.next(); // modo demo
+    // Falla cerrada: una variable pública ausente o mal escrita en el despliegue
+    // no puede convertir a cualquier visitante en el superadmin demo.
+    console.error("Supabase sin configurar en producción: se rechazan las peticiones.");
+    if (req.nextUrl.pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Servicio no disponible" }, { status: 503 });
+    }
+    return new NextResponse("La plataforma no está disponible en este momento. Contacta al administrador.", {
+      status: 503,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
 
   // Supabase Auth consulta este template HTML sin una sesión de usuario.
   if (req.nextUrl.pathname === "/auth-emails/invite.html" || req.nextUrl.pathname === "/auth-emails/recovery.html") {

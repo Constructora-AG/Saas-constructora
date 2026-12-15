@@ -21,7 +21,9 @@ const USUARIO_DEMO: UsuarioServidor = {
 /** Obtiene la identidad y los permisos desde el servidor, nunca desde el cliente. */
 export async function usuarioServidor(): Promise<UsuarioServidor | null> {
   const ses = await supabaseServer();
-  if (!ses) return USUARIO_DEMO;
+  // Sin Supabase, el superadmin demo solo existe fuera de producción: allí
+  // supabaseAdmin() puede seguir funcionando con la service role.
+  if (!ses) return process.env.NODE_ENV === "production" ? null : USUARIO_DEMO;
 
   const { data: auth } = await ses.auth.getUser();
   if (!auth.user) return null;
