@@ -1,11 +1,12 @@
-import { projectByCode, projectByName } from "./projects";
+import { PROJECTS, projectByCode, projectByName } from "./projects";
 import type { LeadInput } from "./types";
 
 export type LeadBody = Record<string, unknown>;
 
-/** Resuelve el ProjectId cifrado que exige el endpoint leadForm. */
+/** Resuelve el ProjectId cifrado que exige el endpoint leadForm; solo de proyectos conocidos. */
 export function resolveLeadProjectId(body: LeadBody): string | undefined {
-  let projectId = body.projectId as string | undefined;
+  // Un projectId arbitrario crearía leads en proyectos ajenos a la constructora.
+  let projectId = PROJECTS.find((p) => p.encryptedId === body.projectId)?.encryptedId;
   if (!projectId && typeof body.projectCode === "string") {
     projectId = projectByCode(body.projectCode)?.encryptedId;
   }

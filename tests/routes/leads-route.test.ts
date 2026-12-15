@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 let capturedLead: Record<string, unknown> | null = null;
+let conModulo = true;
+
+mock.module("@/lib/auth/servidor", {
+  namedExports: {
+    exigirModulo: async () =>
+      conModulo
+        ? { id: "u-1", email: "ana@example.com", nombre: "Ana", rol: "comercial", modulos: [] }
+        : NextResponse.json({ error: "No autorizado para este módulo" }, { status: 403 }),
+    esRespuestaAutorizacion: (value: unknown): value is NextResponse => value instanceof NextResponse,
+  },
+});
 mock.module("@/lib/smarthome/client", {
   namedExports: {
     addLead: async (lead: Record<string, unknown>) => {
@@ -61,3 +72,15 @@ test("POST /api/leads envía el lead validado y devuelve la respuesta de SmartHo
   assert.equal(capturedLead?.comment, "Lead web. Habeas Data: SI.");
 });
 
+
+test("POST /api/leads exige el módulo marketing antes de leer el cuerpo", async () => {
+  capturedLead = null;
+  conModulo = false;
+  try {
+    const response = await (await routePost())(request(leadBody));
+    assert.equal(response.status, 403);
+    assert.equal(capturedLead, null);
+  } finally {
+    conModulo = true;
+  }
+});

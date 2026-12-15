@@ -26,6 +26,7 @@ mock.module("@/lib/smarthome/client", {
   namedExports: {
     rest: {},
     bi: {},
+    addLead: async () => ({}),
     SmarthomeError: class extends Error {},
   },
 });
@@ -38,6 +39,8 @@ type Routes = {
   marketingInversion: typeof import("@/app/api/marketing/inversion/route");
   gestion: typeof import("@/app/api/gestion/route");
   bi: typeof import("@/app/api/bi/[endpoint]/route");
+  inventory: typeof import("@/app/api/inventory/route");
+  leads: typeof import("@/app/api/leads/route");
 };
 
 let routes: Routes | undefined;
@@ -51,6 +54,8 @@ async function loadRoutes(): Promise<Routes> {
     marketingInversion: await import("@/app/api/marketing/inversion/route"),
     gestion: await import("@/app/api/gestion/route"),
     bi: await import("@/app/api/bi/[endpoint]/route"),
+    inventory: await import("@/app/api/inventory/route"),
+    leads: await import("@/app/api/leads/route"),
   };
   return routes;
 }
@@ -94,6 +99,19 @@ test("el endpoint BI no permite consultar datos sin rol superadmin", async () =>
     { params: Promise.resolve({ endpoint: "getProjectSummary" }) },
   );
   assert.equal(response.status, 403);
+});
+
+test("inventario y leads de Smarthome rechazan usuarios sin módulo comercial", async () => {
+  const r = await loadRoutes();
+  const inventory = await r.inventory.GET(new NextRequest("https://app.test/api/inventory?projectCode=../../v1/getCompany"));
+  assert.equal(inventory.status, 403);
+
+  const leads = await r.leads.POST(new NextRequest("https://app.test/api/leads", {
+    method: "POST",
+    body: JSON.stringify({ first_name: "Ana" }),
+    headers: { "content-type": "application/json" },
+  }));
+  assert.equal(leads.status, 403);
 });
 
 test("la recuperación de contraseña valida el correo sin revelar si existe", async () => {

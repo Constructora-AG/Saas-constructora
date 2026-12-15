@@ -23,8 +23,12 @@ function requireReceived(value: ReceivedRequest | null): ReceivedRequest {
   return value;
 }
 
-test("resolveLeadProjectId prioriza projectId y luego resuelve código o nombre", () => {
-  assert.equal(resolveLeadProjectId({ projectId: "id-encriptado", projectCode: "3e7aa5be" }), "id-encriptado");
+test("resolveLeadProjectId prioriza un projectId conocido y luego resuelve código o nombre", () => {
+  const manantial = "Jfu27K0-XC-GcbFuH6Gk9akQ2UasRekBeWPhU/p3/Kcf53dZLTusfebhD75ZUitB";
+  assert.equal(resolveLeadProjectId({ projectId: manantial, projectCode: "3e7aa5be" }), manantial);
+  // Un projectId que no es de la constructora se ignora: no se crean leads en proyectos ajenos.
+  assert.equal(resolveLeadProjectId({ projectId: "id-ajeno" }), undefined);
+  assert.equal(resolveLeadProjectId({ projectId: "id-ajeno", projectCode: "3e7aa5be" }), "f4lDqo57J4R/AJGW0b4SCm9JLQ1MRp1z3l2VQlcvrowfj0P/RmthzBgxi1Js8UMW");
   assert.equal(resolveLeadProjectId({ projectCode: "3e7aa5be" }), "f4lDqo57J4R/AJGW0b4SCm9JLQ1MRp1z3l2VQlcvrowfj0P/RmthzBgxi1Js8UMW");
   assert.equal(resolveLeadProjectId({ projectName: "aqua club residencial" }), "f4lDqo57J4R/AJGW0b4SCm9JLQ1MRp1z3l2VQlcvrowfj0P/RmthzBgxi1Js8UMW");
   assert.equal(resolveLeadProjectId({ projectCode: "no-existe", projectName: "no existe" }), undefined);
