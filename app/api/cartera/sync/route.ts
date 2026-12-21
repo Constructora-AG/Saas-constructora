@@ -3,6 +3,7 @@ import { syncAutorizado } from "@/lib/sync/auth";
 import { rest } from "@/lib/smarthome/client";
 import { PROJECTS } from "@/lib/smarthome/projects";
 import { computeCartera } from "@/lib/cartera/compute";
+import { ventasRetiradas } from "@/lib/smarthome/vigencia";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 export const maxDuration = 300; // sync puede tardar; Fluid Compute lo permite
@@ -32,6 +33,7 @@ async function handler(req: NextRequest) {
   };
 
   let upserted = 0;
+  let retiradas = 0;
   const errors: string[] = [];
 
   for (const project of projects) {
@@ -90,6 +92,8 @@ async function handler(req: NextRequest) {
               semaforo: c.semaforo,
               proxima_cuota_fecha: c.proximaCuotaFecha,
               proxima_cuota_valor: c.proximaCuotaValor,
+              vigente: true, // la reactiva si SmartHome la vuelve a devolver
+              retirado_at: null,
               synced_at: new Date().toISOString(),
             };
           } catch (e) {
@@ -106,6 +110,26 @@ async function handler(req: NextRequest) {
         else upserted += valid.length;
       }
     }
+
+    // Ventas guardadas que getSales ya no devuelve (desistidas o anuladas): se marcan con
+    // sus cuotas y pagos, sin borrarlos. Una lectura fallida no marca nada.
+    const { data: guardadas, error: eg } = await supa.from("cartera").select("prospect_id").eq("project_code", code).eq("vigente", true);
+    if (eg) {
+      errors.push(`vigencia ${code}: ${eg.message}`);
+      continue;
+    }
+    const retiro = ventasRetiradas((guardadas ?? []).map((g) => g.prospect_id as string), ids);
+    const ahora = new Date().toISOString();
+    for (let i = 0; i < retiro.length; i += 100) {
+      const grupo = retiro.slice(i, i + 100);
+      const r = await supa.from("cartera").update({ vigente: false, retirado_at: ahora }).in("prospect_id", grupo);
+      if (r.error) { errors.push(`retiro ${code}: ${r.error.message}`); continue; }
+      retiradas += grupo.length;
+      for (const tabla of ["sh_cuotas", "sh_abonos"] as const) {
+        const t = await supa.from(tabla).update({ vigente: false, retirado_at: ahora, motivo_retiro: "venta_retirada" }).in("prospect_id", grupo).eq("vigente", true);
+        if (t.error) errors.push(`retiro ${tabla} ${code}: ${t.error.message}`);
+      }
+    }
   }
 
   // Rellena nombres de empresas/faltantes por NIT desde el apto hermano.
@@ -115,6 +139,7 @@ async function handler(req: NextRequest) {
     ok: true,
     proyectos: projects.length,
     cartera_actualizada: upserted,
+    ventas_retiradas: retiradas,
     errores: errors.slice(0, 20),
   });
 }
