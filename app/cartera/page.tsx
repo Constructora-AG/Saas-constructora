@@ -20,7 +20,8 @@ export default async function CarteraPage() {
   } else {
     const supa = supabaseAdmin();
     const [{ data: cartera }, { data: gestion }, { data: cobs }, { data: roles }] = await Promise.all([
-      supa.from("cartera").select("*").order("dias_mora", { ascending: false }),
+      // Las ventas que SmartHome ya no devuelve (desistidas o anuladas) no se cobran.
+      supa.from("cartera").select("*").eq("vigente", true).order("dias_mora", { ascending: false }),
       supa.from("cartera_gestion").select("*"),
       supa.from("cobradores").select("id, nombre").eq("activo", true),
       supa.from("usuarios_rol").select("nombre").in("rol", ["cartera", "administracion"]),
