@@ -7,7 +7,8 @@ import { esConcepto, recaudoPorCliente, tendenciaMensual, type AbonoRec, type Cl
 // Recaudo por cliente calculado cuota por cuota (cada pago se aplica a la cuota que
 // paga). «desde» es opcional (sin límite inferior); «hasta» es obligatorio.
 // También devuelve la tendencia de los 12 meses que terminan en el mes de «hasta».
-// Módulo «recaudo». Usa los datos ya sincronizados de Smarthome.
+// Módulo «recaudo». Usa los datos ya sincronizados de Smarthome; lo retirado de
+// Smarthome se trata en lib/recaudo/clientes.ts (ver lib/smarthome/vigencia.ts).
 
 const PAGINA = 1000;
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
@@ -38,8 +39,8 @@ export async function GET(req: NextRequest) {
   const supa = supabaseAdmin();
   try {
     const [cuotas, abonos, cartera] = await Promise.all([
-      todas<CuotaRec>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, project_name, fecha, tipo, programado").order("payment_id").range(d, h)),
-      todas<AbonoRec>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto").order("id").range(d, h)),
+      todas<CuotaRec>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, project_name, fecha, tipo, programado, motivo_retiro").order("payment_id").range(d, h)),
+      todas<AbonoRec>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto, motivo_retiro").order("id").range(d, h)),
       todas<{ prospect_id: string; cliente: string | null; module: string | null }>((d, h) => supa.from("cartera").select("prospect_id, cliente, module").order("prospect_id").range(d, h)),
     ]);
     const clientes = new Map<string, ClienteRec>(cartera.map((c) => [c.prospect_id, { cliente: c.cliente, module: c.module }]));

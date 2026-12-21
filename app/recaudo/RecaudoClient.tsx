@@ -241,6 +241,7 @@ export function RecaudoClient({ proyectos }: { proyectos: string[] }) {
                       <span aria-hidden="true">{e.ico}</span> {e.label}
                     </span>
                     {c.anticipos > 0 && <span className="cc-dias">↗ adelantó cuotas</span>}
+                    {c.retirada && <span className="cc-dias" title="Ya no está en Smarthome: sus cuotas no son deuda; sus pagos siguen en el recaudo del período">Venta retirada de Smarthome</span>}
                   </td>
                   <td className="num" style={{ textAlign: "right" }}>{COP.format(c.debe)}</td>
                   <td className="num" style={{ textAlign: "right" }}>{COP.format(c.yaPagado)}</td>

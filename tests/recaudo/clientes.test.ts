@@ -55,3 +55,29 @@ test("la tendencia mensual usa la misma regla: un anticipo cuenta en el mes de s
   assert.deepEqual([sep.debe, sep.yaPagado, sep.pagos, sep.anticipos], [500_000, 0, 1_000_000, 1_000_000]);
   assert.deepEqual([oct.debe, oct.yaPagado, oct.pagos, oct.anticipos], [3_000_000, 3_000_000, 2_000_000, 0]);
 });
+
+// ── Ventas y pagos que SmartHome ya no devuelve (marcados por la sincronización) ──
+
+test("un pago duplicado al rehacer el plan no se cuenta dos veces en caja ni en lo pagado", () => {
+  // SmartHome rehízo el plan de A: la cuota 1 pasó a ser la 2 y el mismo pago quedó guardado dos veces.
+  const cs = [{ ...cuota(1, "A", "2026-10-15", 1_000_000), motivo_retiro: "retirado_del_plan" as const }, cuota(2, "A", "2026-10-15", 1_000_000)];
+  const ab = [{ ...abono(1, "A", "2026-10-10", 1_000_000, 1), motivo_retiro: "retirado_del_plan" as const }, abono(2, "A", "2026-10-10", 1_000_000, 2)];
+  const [f] = recaudoPorCliente(OCT, cs, ab, new Map());
+  assert.deepEqual([f.debe, f.yaPagado, f.pagosPeriodo], [1_000_000, 1_000_000, 1_000_000]);
+  const [m] = tendenciaMensual("2026-10", 1, "inicial", cs, ab);
+  assert.equal(m.pagos, 1_000_000);
+
+  // Pago anulado en SmartHome con la cuota todavía en el plan: la cuota queda pendiente.
+  const [g] = recaudoPorCliente(OCT, [cuota(3, "C", "2026-10-15", 500_000)], [{ ...abono(3, "C", "2026-10-10", 500_000, 3), motivo_retiro: "retirado_del_plan" as const }], new Map());
+  assert.deepEqual([g.yaPagado, g.pendiente, g.pagosPeriodo], [0, 500_000, 0]);
+});
+
+test("una venta retirada no queda con deuda, pero sus pagos siguen en la caja de su mes", () => {
+  const retirada = <T extends object>(x: T) => ({ ...x, motivo_retiro: "venta_retirada" as const });
+  const cs = [retirada(cuota(1, "B", "2026-10-05", 2_000_000)), retirada(cuota(2, "B", "2026-10-25", 2_000_000))];
+  const ab = [retirada(abono(1, "B", "2026-10-05", 2_000_000, 1))];
+  const [f] = recaudoPorCliente(OCT, cs, ab, new Map());
+  assert.deepEqual([f.debe, f.pendiente, f.pagosPeriodo, f.delPeriodo], [0, 0, 2_000_000, 2_000_000]);
+  assert.equal(f.retirada, true);
+  assert.equal(recaudoPorCliente(OCT, [cuota(3, "C", "2026-10-05", 1)], [], new Map())[0].retirada, false);
+});

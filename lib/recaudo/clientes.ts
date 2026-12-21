@@ -8,6 +8,7 @@
 // El crédito (tipo 5) va aparte de la cuota inicial: sus desembolsos son del banco.
 
 import { cuotaDeAbono } from "@/lib/cartera/referenciaSmarthome";
+import { cuentaEnSmarthome, type MotivoRetiro } from "@/lib/smarthome/vigencia";
 
 export type Concepto = "inicial" | "credito" | "otros" | "todo";
 
@@ -29,8 +30,9 @@ export function esConcepto(v: unknown): v is Concepto {
   return CONCEPTOS.some((c) => c.id === v);
 }
 
-export interface CuotaRec { payment_id: string; prospect_id: string; project_name: string | null; fecha: string | null; tipo: number | null; programado: number | null }
-export interface AbonoRec { id: string; prospect_id: string; fecha: string | null; monto: number | null }
+/** `motivo_retiro`: null o ausente mientras SmartHome lo siga devolviendo (ver lib/smarthome/vigencia.ts). */
+export interface CuotaRec { payment_id: string; prospect_id: string; project_name: string | null; fecha: string | null; tipo: number | null; programado: number | null; motivo_retiro?: MotivoRetiro | null }
+export interface AbonoRec { id: string; prospect_id: string; fecha: string | null; monto: number | null; motivo_retiro?: MotivoRetiro | null }
 export interface ClienteRec { cliente: string | null; module: string | null }
 
 export type EstadoCliente = "pendiente" | "adelantado" | "al_dia" | "sin_cuotas";
@@ -57,6 +59,8 @@ export interface FilaCliente {
   /** Último pago registrado del cliente (de este concepto), a hoy. */
   ultimoPago: string | null;
   estado: EstadoCliente;
+  /** La venta ya no está en SmartHome: sus cuotas no son deuda; sus pagos siguen en caja. */
+  retirada: boolean;
 }
 
 export interface Periodo { desde: string | null; hasta: string; concepto: Concepto }
@@ -64,7 +68,10 @@ export interface Periodo { desde: string | null; hasta: string; concepto: Concep
 const dentro = (f: string | null, p: Periodo) => !!f && (!p.desde || f >= p.desde) && f <= p.hasta;
 
 /** Recaudo por cliente del período. Incluye a quien debía cuotas o pagó algo en el período. */
-export function recaudoPorCliente(p: Periodo, cuotas: CuotaRec[], abonos: AbonoRec[], clientes: Map<string, ClienteRec>): FilaCliente[] {
+export function recaudoPorCliente(p: Periodo, todasCuotas: CuotaRec[], todosAbonos: AbonoRec[], clientes: Map<string, ClienteRec>): FilaCliente[] {
+  // Lo retirado del plan fue reemplazado o anulado en SmartHome: contarlo duplicaría pagos.
+  const cuotas = todasCuotas.filter(cuentaEnSmarthome);
+  const abonos = todosAbonos.filter(cuentaEnSmarthome);
   const aplica = (c: CuotaRec | undefined): c is CuotaRec => !!c && (p.concepto === "todo" || conceptoDe(c.tipo) === p.concepto);
   const porId = new Map(cuotas.map((c) => [c.payment_id, c]));
   const pagosDe = new Map<string, AbonoRec[]>();
@@ -85,7 +92,7 @@ export function recaudoPorCliente(p: Periodo, cuotas: CuotaRec[], abonos: AbonoR
         proyecto: proyecto ?? "",
         debe: 0, yaPagado: 0, pendiente: 0, pagadoAntes: 0,
         pagosPeriodo: 0, delPeriodo: 0, anticipos: 0, mora: 0, abonosPeriodo: 0,
-        ultimoPago: null, estado: "sin_cuotas",
+        ultimoPago: null, estado: "sin_cuotas", retirada: false,
       };
       filas.set(pid, f);
     }
@@ -94,7 +101,8 @@ export function recaudoPorCliente(p: Periodo, cuotas: CuotaRec[], abonos: AbonoR
 
   // 1. Cuotas que vencen en el período: cuánto se ha pagado de ellas (a hoy) y cuánto falta.
   for (const c of cuotas) {
-    if (!aplica(c) || !dentro(c.fecha, p)) continue;
+    // Una venta retirada ya no se va a cobrar: sus cuotas no son deuda.
+    if (!aplica(c) || !dentro(c.fecha, p) || c.motivo_retiro === "venta_retirada") continue;
     const prog = c.programado ?? 0;
     const pagos = pagosDe.get(c.payment_id) ?? [];
     const pagado = Math.min(prog, pagos.reduce((t, a) => t + (a.monto ?? 0), 0));
@@ -112,6 +120,7 @@ export function recaudoPorCliente(p: Periodo, cuotas: CuotaRec[], abonos: AbonoR
     if (!aplica(c) || !dentro(a.fecha, p)) continue;
     const monto = a.monto ?? 0;
     const f = fila(a.prospect_id, c.project_name);
+    if (a.motivo_retiro === "venta_retirada") f.retirada = true;
     f.pagosPeriodo += monto;
     f.abonosPeriodo += 1;
     if (dentro(c.fecha, p)) f.delPeriodo += monto;
