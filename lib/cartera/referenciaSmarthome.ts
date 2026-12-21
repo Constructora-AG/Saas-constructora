@@ -11,7 +11,12 @@
 //     Coincide exactamente con el informe en 8 de 10 meses (ene–oct 2026) y en
 //     octubre identifica los mismos 3 clientes del PDF.
 //   · El programado NO se compara: el informe lo ajusta por pagos anticipados.
+//   · Lo «retirado del plan» en SmartHome (pagos reemplazados o anulados) no
+//     cuenta; los pagos de ventas retiradas sí, porque entraron en su mes
+//     (ver lib/smarthome/vigencia.ts).
 // ════════════════════════════════════════════════════════════════════
+
+import { cuentaEnSmarthome, type MotivoRetiro } from "@/lib/smarthome/vigencia";
 
 /** Tipos de cuota que no son cuota inicial: 5 = crédito; 2 y 3 sin confirmar. */
 const TIPOS_EXCLUIDOS = new Set([2, 3, 5]);
@@ -19,11 +24,30 @@ const TIPOS_EXCLUIDOS = new Set([2, 3, 5]);
 /** El id de un abono es `<payment_id de la cuota>-<id del pago>`. */
 export const cuotaDeAbono = (abonoId: string) => abonoId.slice(0, 36);
 
-export interface CuotaSH { payment_id: string; prospect_id: string; fecha: string | null; tipo: number | null }
-export interface AbonoSH { id: string; prospect_id: string; fecha: string | null; monto: number | null }
+/** `motivo_retiro`: null o ausente mientras SmartHome lo siga devolviendo. */
+export interface CuotaSH { payment_id: string; prospect_id: string; fecha: string | null; tipo: number | null; motivo_retiro?: MotivoRetiro | null }
+export interface AbonoSH { id: string; prospect_id: string; fecha: string | null; monto: number | null; motivo_retiro?: MotivoRetiro | null }
 export interface ClienteSH { cliente: string | null; module: string | null }
 
 export interface SeparacionSH { prospect_id: string; cliente: string; unidad: string; valor: number }
+
+/** Qué paga un pago del mes: decide en qué parte del recaudo entra. */
+export type ClasePago = "separacion" | "del_mes" | "anticipo" | "mora_recuperada";
+
+/** Un pago de cuota inicial del mes, tal como entra en la referencia. */
+export interface PagoMes {
+  id: string;
+  prospect_id: string;
+  cliente: string;
+  unidad: string;
+  fecha: string;
+  monto: number;
+  /** Vencimiento de la cuota que paga. */
+  venceCuota: string | null;
+  clase: ClasePago;
+  /** La venta ya no está en SmartHome (el pago sí entra en su mes). */
+  ventaRetirada: boolean;
+}
 
 export interface ReferenciaLotes {
   /** Pagos de cuota inicial recibidos en el mes (incluye separaciones). */
@@ -35,7 +59,11 @@ export interface ReferenciaLotes {
   delMes: number;
   anticipado: number;
   moraRecuperada: number;
+  /** Parte del recaudo real que viene de ventas que ya no están en SmartHome. */
+  deVentasRetiradas: number;
   separaciones: SeparacionSH[];
+  /** Cada pago que suma en `recaudoTotal`, por fecha. */
+  pagos: PagoMes[];
 }
 
 /**
@@ -43,7 +71,9 @@ export interface ReferenciaLotes {
  * `abonos`: abonos de Lotes (se filtran al mes de `periodo`, YYYY-MM-01).
  */
 /** Cuotas por id, primera cuota (separación) de cada venta y cuáles son separaciones. */
-function estructura(cuotas: CuotaSH[]) {
+function estructura(todas: CuotaSH[]) {
+  // Una cuota vieja de un plan rehecho no puede pasar por la separación de la venta.
+  const cuotas = todas.filter(cuentaEnSmarthome);
   const porId = new Map(cuotas.map((c) => [c.payment_id, c]));
   // Primera cuota (no crédito) de cada venta = su separación.
   const primera = new Map<string, CuotaSH>();
@@ -66,10 +96,15 @@ export function calcularReferenciaLotes(
   const mes = periodo.slice(0, 7);
   const { porId, esSeparacion } = estructura(cuotas);
 
-  const r: ReferenciaLotes = { recaudoTotal: 0, separacionesTotal: 0, recaudoReal: 0, delMes: 0, anticipado: 0, moraRecuperada: 0, separaciones: [] };
+  const r: ReferenciaLotes = { recaudoTotal: 0, separacionesTotal: 0, recaudoReal: 0, delMes: 0, anticipado: 0, moraRecuperada: 0, deVentasRetiradas: 0, separaciones: [], pagos: [] };
   const sep = new Map<string, number>();
+  const nombreDe = (pid: string) => (clientes.get(pid)?.cliente ?? "").replace(/\s+/g, " ").trim() || "Cliente sin nombre";
+  const anotar = (a: AbonoSH, cuota: CuotaSH, clase: ClasePago) => r.pagos.push({
+    id: a.id, prospect_id: a.prospect_id, cliente: nombreDe(a.prospect_id), unidad: clientes.get(a.prospect_id)?.module ?? "",
+    fecha: a.fecha as string, monto: a.monto ?? 0, venceCuota: cuota.fecha, clase, ventaRetirada: a.motivo_retiro === "venta_retirada",
+  });
   for (const a of abonos) {
-    if (a.fecha?.slice(0, 7) !== mes) continue;
+    if (a.fecha?.slice(0, 7) !== mes || !cuentaEnSmarthome(a)) continue;
     const cuota = porId.get(cuotaDeAbono(a.id));
     if (!cuota || (cuota.tipo !== null && TIPOS_EXCLUIDOS.has(cuota.tipo))) continue;
     const monto = a.monto ?? 0;
@@ -77,17 +112,20 @@ export function calcularReferenciaLotes(
     if (esSeparacion.has(cuota.payment_id)) {
       r.separacionesTotal += monto;
       sep.set(a.prospect_id, (sep.get(a.prospect_id) ?? 0) + monto);
+      anotar(a, cuota, "separacion");
       continue;
     }
+    if (a.motivo_retiro === "venta_retirada") r.deVentasRetiradas += monto;
     const mesCuota = cuota.fecha?.slice(0, 7) ?? mes;
-    if (mesCuota === mes) r.delMes += monto;
-    else if (mesCuota > mes) r.anticipado += monto;
-    else r.moraRecuperada += monto;
+    if (mesCuota === mes) { r.delMes += monto; anotar(a, cuota, "del_mes"); }
+    else if (mesCuota > mes) { r.anticipado += monto; anotar(a, cuota, "anticipo"); }
+    else { r.moraRecuperada += monto; anotar(a, cuota, "mora_recuperada"); }
   }
+  r.pagos.sort((x, y) => x.fecha.localeCompare(y.fecha) || x.cliente.localeCompare(y.cliente, "es"));
   r.recaudoReal = r.recaudoTotal - r.separacionesTotal;
   r.separaciones = [...sep].map(([pid, valor]) => ({
     prospect_id: pid,
-    cliente: (clientes.get(pid)?.cliente ?? "").replace(/\s+/g, " ").trim() || "Cliente sin nombre",
+    cliente: nombreDe(pid),
     unidad: clientes.get(pid)?.module ?? "",
     valor,
   })).sort((a, b) => b.valor - a.valor);
@@ -104,7 +142,7 @@ export function separacionEnInforme(cliente: string, nombresInforme: string[]): 
 
 // ── Pista de la causa de una diferencia ─────────────────────────────
 
-export type TipoPista = "venta_nueva" | "pago_no_incluido" | "otro_mes" | "sin_causa";
+export type TipoPista = "venta_retirada" | "venta_nueva" | "pago_no_incluido" | "otro_mes" | "sin_causa";
 export interface PistaDiferencia { tipo: TipoPista; texto: string }
 
 const COP = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
@@ -136,10 +174,19 @@ export function pistaDiferencia(
     const n = (c?.cliente ?? "").replace(/\s+/g, " ").trim() || "un cliente";
     return c?.module ? `${n} (${c.module.toLowerCase()})` : n;
   };
-  const deCuotaInicial = abonos.filter((a) => esCuotaInicial(porId.get(cuotaDeAbono(a.id))));
+  const deCuotaInicial = abonos.filter((a) => cuentaEnSmarthome(a) && esCuotaInicial(porId.get(cuotaDeAbono(a.id))));
   const noSeparacion = (a: AbonoSH) => !esSeparacion.has(cuotaDeAbono(a.id));
 
   if (diferencia > 0) {
+    // 0. Pagos del mes de ventas que ya no están en SmartHome (desistidas o anuladas después).
+    const retirados = deCuotaInicial.filter((a) => a.fecha?.slice(0, 7) === mes && noSeparacion(a) && a.motivo_retiro === "venta_retirada");
+    if (retirados.length && Math.abs(retirados.reduce((t, a) => t + (a.monto ?? 0), 0) - diferencia) < 1) {
+      const quienes = lista([...new Set(retirados.map((a) => nombre(a.prospect_id)))]);
+      return {
+        tipo: "venta_retirada",
+        texto: `La diferencia son los pagos de ${quienes}, ${retirados.length === 1 ? "una venta" : "ventas"} que ya no ${retirados.length === 1 ? "está" : "están"} en Smarthome (desistida o anulada). El informe pudo no contarlos.`,
+      };
+    }
     // 1. Venta nueva que pagó una segunda cuota en su mismo mes de compra (el informe suele contarla como venta).
     const extra = deCuotaInicial.filter((a) => {
       if (a.fecha?.slice(0, 7) !== mes || !noSeparacion(a)) return false;
@@ -175,7 +222,8 @@ export interface ComparacionSmarthome { informeReal: number | null; diferencia: 
 // ── Clientes en mora del informe, verificados en Smarthome ──────────
 
 export interface CuotaPlanSH extends CuotaSH { programado: number | null }
-export interface ClienteCarteraSH { prospect_id: string; cliente: string | null; module: string | null; project_name: string | null }
+/** `vigente: false`: SmartHome ya no devuelve la venta (ausente = vigente). */
+export interface ClienteCarteraSH { prospect_id: string; cliente: string | null; module: string | null; project_name: string | null; vigente?: boolean }
 
 /** Proyecto del informe → patrón del proyecto en Smarthome (null: no está en Smarthome). */
 export function proyectoSmarthome(proyecto: string): RegExp | null {
@@ -196,7 +244,7 @@ const mismoNombre = (a: string, b: string) => {
 export function ventasDelCliente(nombre: string, prospectId: string | null, proyecto: string, cartera: ClienteCarteraSH[]): ClienteCarteraSH[] {
   const patron = proyectoSmarthome(proyecto);
   if (!patron) return [];
-  const delProyecto = cartera.filter((c) => patron.test(c.project_name ?? ""));
+  const delProyecto = cartera.filter((c) => c.vigente !== false && patron.test(c.project_name ?? ""));
   const base = prospectId ? delProyecto.find((c) => c.prospect_id === prospectId) : undefined;
   const referencia = base?.cliente ?? nombre;
   return delProyecto.filter((c) => c.prospect_id === prospectId || mismoNombre(c.cliente ?? "", referencia));
@@ -216,11 +264,11 @@ export interface EstadoCuentaCliente {
 export function estadoAlCierre(periodo: string, cuotas: CuotaPlanSH[], abonos: AbonoSH[]): EstadoCuentaCliente {
   const mes = periodo.slice(0, 7);
   const fin = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  const inicial = new Map(cuotas.filter((c) => !(c.tipo !== null && TIPOS_EXCLUIDOS.has(c.tipo))).map((c) => [c.payment_id, c]));
+  const inicial = new Map(cuotas.filter((c) => cuentaEnSmarthome(c) && !(c.tipo !== null && TIPOS_EXCLUIDOS.has(c.tipo))).map((c) => [c.payment_id, c]));
   const pagado = new Map<string, number>();
   let ultimoPago: string | null = null, pagadoMes = 0;
   for (const a of abonos) {
-    if (!a.fecha || a.fecha > fin || !inicial.has(cuotaDeAbono(a.id))) continue;
+    if (!a.fecha || a.fecha > fin || !cuentaEnSmarthome(a) || !inicial.has(cuotaDeAbono(a.id))) continue;
     pagado.set(cuotaDeAbono(a.id), (pagado.get(cuotaDeAbono(a.id)) ?? 0) + (a.monto ?? 0));
     if (!ultimoPago || a.fecha > ultimoPago) ultimoPago = a.fecha;
     if (a.fecha.slice(0, 7) === mes) pagadoMes += a.monto ?? 0;
@@ -282,6 +330,7 @@ export interface UnidadDuplicada { proyecto: string; unidad: string; clientes: s
 export function unidadesDuplicadas(cartera: ClienteCarteraSH[]): UnidadDuplicada[] {
   const grupos = new Map<string, ClienteCarteraSH[]>();
   for (const c of cartera) {
+    if (c.vigente === false) continue; // venta retirada de SmartHome: no es una segunda venta activa
     const unidad = (c.module ?? "").replace(/\s+/g, " ").trim().toUpperCase();
     if (!unidad) continue;
     const k = `${c.project_name ?? ""}|${unidad}`;

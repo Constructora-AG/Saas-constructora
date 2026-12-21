@@ -3,13 +3,16 @@
 // Referencia Smarthome en la revisión de un informe (solo quien revisa).
 // Tarjeta de estado: ¿coincide el recaudo real de Lotes con Smarthome?,
 // posible causa si no coincide, composición del recaudo (cuotas del mes,
-// anticipos, mora recuperada) y separaciones del mes. No modifica el informe.
+// anticipos, mora recuperada), lista opcional de los pagos del mes y separaciones
+// del mes. No modifica el informe.
 // ════════════════════════════════════════════════════════════════════
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { NOMBRE_PROYECTO, nombrePeriodo, type InformeResumen, type ProyectoInforme } from "@/lib/cartera/informes";
 import {
   separacionEnInforme,
+  type ClasePago,
   type ComparacionSmarthome,
+  type PagoMes,
   type ReferenciaLotes,
   type UnidadDuplicada,
   type VerificacionCliente,
@@ -156,6 +159,88 @@ function Composicion({ r }: { r: ReferenciaLotes }) {
   );
 }
 
+const CLASES: { id: ClasePago; label: string }[] = [
+  { id: "del_mes", label: "Cuota del mes" },
+  { id: "anticipo", label: "Anticipo" },
+  { id: "mora_recuperada", label: "Mora recuperada" },
+  { id: "separacion", label: "Separación" },
+];
+const NOMBRE_CLASE = Object.fromEntries(CLASES.map((c) => [c.id, c.label])) as Record<ClasePago, string>;
+
+/** Vista opcional: cada pago del mes con la cuota que paga y en qué parte del recaudo entra. */
+function PagosDelMes({ pagos }: { pagos: PagoMes[] }) {
+  const uid = useId();
+  const [abierto, setAbierto] = useState(false);
+  const [clase, setClase] = useState<ClasePago | "todas">("todas");
+  const visibles = useMemo(() => (clase === "todas" ? pagos : pagos.filter((p) => p.clase === clase)), [pagos, clase]);
+  if (!pagos.length) return null;
+  const total = visibles.reduce((t, p) => t + p.monto, 0);
+  const r = { textAlign: "right" as const };
+  // Encabezado fijo: la tabla tiene altura máxima y se desplaza por dentro.
+  const cab = { position: "sticky" as const, top: 0, zIndex: 1 };
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <div>
+        <button type="button" className="btn btn-ghost btn-sm" aria-expanded={abierto} aria-controls={`${uid}-pagos`} onClick={() => setAbierto((a) => !a)}>
+          {abierto ? "Ocultar los pagos del mes ▴" : `Ver los ${pagos.length} pagos del mes ▾`}
+        </button>
+      </div>
+      <div id={`${uid}-pagos`} hidden={!abierto} style={{ display: abierto ? "grid" : "none", gap: 8 }}>
+        <label className="field" style={{ maxWidth: 280 }}>Mostrar
+          <select className="input" value={clase} onChange={(e) => setClase(e.target.value as ClasePago | "todas")}>
+            <option value="todas">Todos los pagos ({pagos.length})</option>
+            {CLASES.map((c) => {
+              const n = pagos.filter((p) => p.clase === c.id).length;
+              return <option key={c.id} value={c.id} disabled={!n}>{c.label} ({n})</option>;
+            })}
+          </select>
+        </label>
+        {/* Altura máxima para que un mes con muchos pagos no alargue el panel; enfocable para desplazarla con el teclado. */}
+        <div className="table-wrap table-scroll" tabIndex={0} role="region" aria-label="Pagos del mes según Smarthome (desplazable)"
+          style={{ maxHeight: "min(60vh, 520px)", overflow: "auto" }}>
+          <table className="clean" aria-label="Pagos del mes según Smarthome" style={{ fontSize: 12.5 }}>
+            <thead>
+              <tr>
+                <th scope="col" style={cab}>Fecha</th>
+                <th scope="col" style={cab}>Cliente</th>
+                <th scope="col" style={{ ...cab, ...r }}>Valor</th>
+                <th scope="col" style={cab}>Entra como</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibles.map((p) => (
+                <tr key={p.id}>
+                  <td style={{ whiteSpace: "nowrap" }}>{fechaCorta(p.fecha)}</td>
+                  <td style={{ whiteSpace: "normal", minWidth: 150 }}>
+                    <b>{p.cliente}</b>
+                    {p.unidad && <span className="cc-dias">{p.unidad.toLowerCase()}</span>}
+                  </td>
+                  <td className="num" style={{ ...r, whiteSpace: "nowrap" }}>{COP.format(p.monto)}</td>
+                  <td style={{ minWidth: 130, whiteSpace: "normal" }}>
+                    {NOMBRE_CLASE[p.clase]}
+                    <span className="cc-dias">cuota que vence {fechaCorta(p.venceCuota)}</span>
+                    {p.ventaRetirada && <span className="cc-dias">Venta retirada de Smarthome</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={2} style={{ fontWeight: 600 }}>Total · {visibles.length} {visibles.length === 1 ? "pago" : "pagos"}</td>
+                <td className="num" style={{ ...r, whiteSpace: "nowrap" }}><b>{COP.format(total)}</b></td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <span className="muted" style={{ fontSize: 12 }}>
+          El recaudo real son todos los pagos menos las separaciones. «Anticipo» paga una cuota que vence después del mes; «Mora recuperada», una que venció antes.
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ReferenciaSmarthome({ informe }: { informe: InformeResumen }) {
   const [datos, setDatos] = useState<Respuesta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -177,7 +262,8 @@ export function ReferenciaSmarthome({ informe }: { informe: InformeResumen }) {
   }, [informe.periodo]);
   useEffect(() => { void cargar(); }, [cargar]);
 
-  if (cargando && !datos) return <p className="muted" style={{ margin: 0, fontSize: 13 }}>Consultando los datos de Smarthome…</p>;
+  // Va sobre el fondo gris del panel del informe: --muted no alcanza 4,5:1 ahí.
+  if (cargando && !datos) return <p role="status" style={{ margin: 0, fontSize: 13, color: "var(--text-2)" }}>Consultando los datos de Smarthome…</p>;
   if (error) {
     return (
       <div role="alert" style={{ fontSize: 13, color: "var(--high)" }}>
@@ -205,6 +291,9 @@ export function ReferenciaSmarthome({ informe }: { informe: InformeResumen }) {
         <div style={{ fontSize: 13, color: "var(--text-2)" }}>
           Recaudo real (sin separaciones): informe <b className="num" style={{ color: "var(--text)" }}>{c.informeReal === null ? "—" : COP.format(c.informeReal)}</b>
           {" · "}Smarthome <b className="num" style={{ color: "var(--text)" }}>{COP.format(r.recaudoReal)}</b>
+          {r.deVentasRetiradas > 0 && (
+            <> · incluye <b className="num" style={{ color: "var(--text)" }}>{COP.format(r.deVentasRetiradas)}</b> de ventas que ya no están en Smarthome</>
+          )}
         </div>
         {c.pista && <Pista texto={c.pista.texto} sinCausa={c.pista.tipo === "sin_causa"} />}
       </div>
@@ -213,6 +302,7 @@ export function ReferenciaSmarthome({ informe }: { informe: InformeResumen }) {
       <div style={{ display: "grid", gap: 6 }}>
         <b style={{ fontSize: 13, color: "var(--text)" }}>Cómo se compone el recaudo real según Smarthome</b>
         <Composicion r={r} />
+        <PagosDelMes pagos={r.pagos ?? []} />
       </div>
 
       {/* 3. Separaciones */}

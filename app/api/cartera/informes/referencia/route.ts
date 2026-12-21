@@ -22,6 +22,8 @@ import {
 // separaciones de Lotes Reserva del Manantial, diferencia contra el informe y
 // posible causa. En el modo de un mes también verifica en Smarthome los clientes
 // en mora del informe y lista las unidades con dos ventas activas (datos por depurar).
+// Las ventas retiradas de SmartHome no cuentan como activas; sus pagos sí entran
+// en el recaudo de su mes (ver lib/smarthome/vigencia.ts).
 // Solo quien tiene «cartera_revision». Usa los datos ya sincronizados.
 
 const PAGINA = 1000;
@@ -67,9 +69,9 @@ export async function GET(req: NextRequest) {
 
   try {
     const [cuotas, abonos, cartera, informes] = await Promise.all([
-      todas<CuotaSH>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, fecha, tipo").ilike("project_name", LOTES).order("payment_id").range(d, h)),
-      todas<AbonoSH>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto").ilike("project_name", LOTES).gte("fecha", ini).lte("fecha", fin).order("id").range(d, h)),
-      todas<ClienteCarteraSH>((d, h) => supa.from("cartera").select("prospect_id, cliente, module, project_name").order("prospect_id").range(d, h)),
+      todas<CuotaSH>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, fecha, tipo, motivo_retiro").ilike("project_name", LOTES).order("payment_id").range(d, h)),
+      todas<AbonoSH>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto, motivo_retiro").ilike("project_name", LOTES).gte("fecha", ini).lte("fecha", fin).order("id").range(d, h)),
+      todas<ClienteCarteraSH>((d, h) => supa.from("cartera").select("prospect_id, cliente, module, project_name, vigente").order("prospect_id").range(d, h)),
       todas<{ periodo: string; cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; mora_destacada: MoraDestacada[] }>((d, h) => {
         const q = supa.from("cartera_informes").select("periodo, cifras, separaciones, mora_destacada");
         return (periodo ? q.eq("periodo", periodo) : q.gte("periodo", `${anioN}-01-01`).lte("periodo", `${anioN}-12-01`)).order("periodo").range(d, h);
@@ -94,8 +96,8 @@ export async function GET(req: NextRequest) {
       const finMes = hasta(anioN, Number(periodo.slice(5, 7)), 0);
       const [cuotasCli, abonosCli] = ids.length
         ? await Promise.all([
-          todas<CuotaPlanSH>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, fecha, tipo, programado").in("prospect_id", ids).order("payment_id").range(d, h)),
-          todas<AbonoSH>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto").in("prospect_id", ids).lte("fecha", finMes).order("id").range(d, h)),
+          todas<CuotaPlanSH>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, fecha, tipo, programado, motivo_retiro").in("prospect_id", ids).order("payment_id").range(d, h)),
+          todas<AbonoSH>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto, motivo_retiro").in("prospect_id", ids).lte("fecha", finMes).order("id").range(d, h)),
         ])
         : [[], []];
       return NextResponse.json({
@@ -109,8 +111,9 @@ export async function GET(req: NextRequest) {
     }
     const meses = Array.from({ length: 12 }, (_, k) => {
       const p = `${anioN}-${String(k + 1).padStart(2, "0")}-01`;
-      const { separaciones, ...totales } = calcularReferenciaLotes(p, cuotas, abonos, clientes);
-      return { periodo: p, ...totales, nSeparaciones: separaciones.length, ...comparar(p, totales.recaudoReal) };
+      // El cuadro anual solo usa totales: la lista de pagos va en la vista de un mes.
+      const { separaciones, pagos, ...totales } = calcularReferenciaLotes(p, cuotas, abonos, clientes);
+      return { periodo: p, ...totales, nSeparaciones: separaciones.length, nPagos: pagos.length, ...comparar(p, totales.recaudoReal) };
     });
     return NextResponse.json({ anio: anioN, sincronizado, meses });
   } catch (e) {

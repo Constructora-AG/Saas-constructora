@@ -116,3 +116,68 @@ test("verifica los clientes en mora destacados y detecta lotes con dos ventas ac
   assert.deepEqual(v[0].unidades, ["manzana 4 lote 12", "manzana 4 lote 13"]);
   assert.deepEqual(unidadesDuplicadas(carteraSH), [{ proyecto: "Lotes Reservas del Manantial", unidad: "manzana 4 lote 14", clientes: ["Blaiber Sanchez", "Ramiro Porras"] }]);
 });
+
+// ── Ventas y pagos que SmartHome ya no devuelve (marcados por la sincronización) ──
+
+test("una venta retirada de SmartHome no cuenta como segunda venta activa de la unidad ni como venta del cliente", () => {
+  // Y14 es la venta vieja del lote 14: SmartHome ya no la devuelve.
+  const cartera = carteraSH.map((c) => (c.prospect_id === "Y14" ? { ...c, vigente: false } : c));
+  assert.deepEqual(unidadesDuplicadas(cartera), []);
+  assert.deepEqual(ventasDelCliente("Ramiro Porras", "Y14", "lotes_manantial", cartera), []);
+  // Las ventas vigentes (o sin marca, como antes de la migración) siguen contando.
+  assert.deepEqual(ventasDelCliente("Blaiber Sanchez", "X14", "lotes_manantial", cartera).map((v) => v.prospect_id), ["X14"]);
+});
+
+test("un pago reemplazado al rehacer el plan no se cuenta dos veces en el recaudo ni en la mora", () => {
+  // Venta A rehízo su plan: la cuota 2 (oct) pasó a ser la cuota 40 y su pago de $1.000.000 se registró otra vez.
+  const cs: CuotaSH[] = [
+    ...cuotas.map((c) => (c.payment_id === uuid(2) ? { ...c, motivo_retiro: "retirado_del_plan" as const } : c)),
+    { payment_id: uuid(40), prospect_id: "A", fecha: "2026-10-05", tipo: 0 },
+  ];
+  const ab: AbonoSH[] = [
+    ...abonos.map((a) => (a.id.startsWith(uuid(2)) ? { ...a, motivo_retiro: "retirado_del_plan" as const } : a)),
+    abono(40, "A", "2026-10-05", 1_000_000, 40),
+  ];
+  const r = calcularReferenciaLotes("2026-10-01", cs, ab, clientes);
+  assert.equal(r.recaudoReal, 2_300_000); // igual que sin el plan rehecho
+  assert.equal(r.delMes, 1_000_000);
+
+  // Pago anulado en SmartHome con la cuota todavía en el plan: tampoco cuenta.
+  const anulado = abonos.map((a) => (a.id.startsWith(uuid(3)) ? { ...a, motivo_retiro: "retirado_del_plan" as const } : a));
+  assert.equal(calcularReferenciaLotes("2026-10-01", cuotas, anulado, clientes).anticipado, 0);
+
+  // La cuota vieja sin pago tampoco es mora.
+  const plan: CuotaPlanSH[] = [
+    { payment_id: uuid(50), prospect_id: "A", fecha: "2026-10-05", tipo: 0, programado: 1_000_000, motivo_retiro: "retirado_del_plan" },
+    { payment_id: uuid(51), prospect_id: "A", fecha: "2026-10-05", tipo: 0, programado: 1_000_000 },
+  ];
+  assert.equal(estadoAlCierre("2026-10-01", plan, [abono(51, "A", "2026-10-05", 1_000_000, 51)]).mora, 0);
+});
+
+test("los pagos de una venta retirada siguen en el recaudo de su mes, identificados", () => {
+  // A desistió después: sus pagos de octubre fueron dinero real recibido ese mes.
+  const ab: AbonoSH[] = abonos.map((a) => (a.prospect_id === "A" ? { ...a, motivo_retiro: "venta_retirada" as const } : a));
+  const r = calcularReferenciaLotes("2026-10-01", cuotas, ab, clientes);
+  assert.equal(r.recaudoReal, 2_300_000);
+  assert.equal(r.deVentasRetiradas, 2_300_000);
+  // Si el informe no los contó, la pista lo señala.
+  const p = pistaDiferencia("2026-10-01", 2_300_000, cuotas, ab, new Map([["A", { cliente: "Ana Ruiz", module: "MANZANA 2 LOTE 3" }]]));
+  assert.equal(p?.tipo, "venta_retirada");
+  assert.match(p!.texto, /Ana Ruiz \(manzana 2 lote 3\)/);
+});
+
+test("la lista de pagos del mes cuadra con los totales y dice qué paga cada uno", () => {
+  const ab: AbonoSH[] = abonos.map((a) => (a.id.startsWith(uuid(1)) ? { ...a, motivo_retiro: "venta_retirada" as const } : a));
+  const r = calcularReferenciaLotes("2026-10-01", cuotas, ab, clientes);
+  // Solo los pagos que entran: sin el crédito (tipo 5) ni el pago de septiembre.
+  assert.deepEqual(r.pagos.map((p) => [p.fecha, p.monto, p.clase, p.venceCuota, p.ventaRetirada]), [
+    ["2026-10-02", 300_000, "mora_recuperada", "2026-09-05", true],
+    ["2026-10-05", 1_000_000, "del_mes", "2026-10-05", false],
+    ["2026-10-06", 1_000_000, "anticipo", "2026-11-05", false],
+    ["2026-10-20", 2_000_000, "separacion", "2026-10-20", false],
+  ]);
+  assert.equal(r.pagos.reduce((t, p) => t + p.monto, 0), r.recaudoTotal);
+  assert.equal(r.pagos.filter((p) => p.clase !== "separacion").reduce((t, p) => t + p.monto, 0), r.recaudoReal);
+  const b = r.pagos.find((p) => p.prospect_id === "B")!;
+  assert.deepEqual([b.cliente, b.unidad], ["Ramiro Porras Sarmiento", "MANZANA 4 LOTE 14"]);
+});
