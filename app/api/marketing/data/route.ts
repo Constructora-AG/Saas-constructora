@@ -53,7 +53,8 @@ export async function GET(req: NextRequest) {
       todas((a, b) => supa.from("sh_prospectos").select(PROSP_COLS).eq("es_venta", true).order("fecha_creacion", { ascending: false }).range(a, b)),
       supa.from("mk_inversion").select("id, mes, proyecto, canal, monto, nota").order("mes", { ascending: false }),
       supa.from("mk_sync_estado").select("ultimo_ok, detalle").eq("clave", "marketing").maybeSingle(),
-      supa.from("cartera").select("prospect_id, project_name, module, total_valor, cliente"),
+      // Ventas vigentes: una desistida o anulada en SmartHome ya no es venta (y su unidad pudo revenderse).
+      supa.from("cartera").select("prospect_id, project_name, module, total_valor, cliente").eq("vigente", true),
     ]);
     // ── Ventas reales (cartera) → fuente de verdad. Se cruzan con prospectos y leads ──
     const filasCartera = (cartera ?? []) as Array<{ prospect_id: string | null; project_name: string; module: string; total_valor: number | null; cliente: string | null }>;
