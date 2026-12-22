@@ -31,7 +31,7 @@ create table if not exists cartera (
   cuotas_vencidas    int           not null default 0,
   monto_en_mora      numeric(16,2) not null default 0,
   mora_inicial       numeric(16,2) not null default 0, -- vencido de cuota inicial (separación + cuotas)
-  mora_credito       numeric(16,2) not null default 0, -- vencido del crédito (paymentType 5)
+  mora_credito       numeric(16,2) not null default 0, -- vencido del crédito (paymentType 5); en Aqua va aparte y queda en 0
   dias_mora          int           not null default 0,
   semaforo           text          not null default 'al_dia', -- al_dia|d1_30|d31_60|d61_90|d90_mas
   proxima_cuota_fecha date,

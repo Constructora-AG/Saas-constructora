@@ -3,6 +3,7 @@ import { DEMO_CARTERA, DEMO_COBRADORES, supabaseConfigured } from "@/lib/demo";
 import { CarteraClient, type CarteraRow, type Cobrador } from "./CarteraClient";
 import { IconInfo } from "../icons";
 import Actualizado from "@/app/Actualizado";
+import { TIPO_SUBSIDIO, creditosVencidos, subsidiosPendientes } from "@/lib/cartera/compute";
 import { usuarioServidor } from "@/lib/auth/servidor";
 import { puedeVer } from "@/lib/auth/modulos";
 import { InformeMensual, type ClienteCartera } from "./_informes/InformeMensual";
@@ -19,16 +20,22 @@ export default async function CarteraPage() {
     cobradores = DEMO_COBRADORES;
   } else {
     const supa = supabaseAdmin();
-    const [{ data: cartera }, { data: gestion }, { data: cobs }, { data: roles }] = await Promise.all([
+    const [{ data: cartera }, { data: gestion }, { data: cobs }, { data: roles }, { data: subsidios }, { data: creditos }] = await Promise.all([
       // Las ventas que SmartHome ya no devuelve (desistidas o anuladas) no se cobran.
       supa.from("cartera").select("*").eq("vigente", true).order("dias_mora", { ascending: false }),
       supa.from("cartera_gestion").select("*"),
       supa.from("cobradores").select("id, nombre").eq("activo", true),
       supa.from("usuarios_rol").select("nombre").in("rol", ["cartera", "administracion"]),
+      supa.from("sh_cuotas").select("prospect_id, programado, pagado").eq("tipo", TIPO_SUBSIDIO).eq("vigente", true),
+      supa.from("sh_cuotas").select("prospect_id, project_name, fecha, programado, pagado").eq("tipo", 5).eq("vigente", true),
     ]);
     const gMap = new Map((gestion ?? []).map((g: any) => [g.prospect_id, g]));
+    const subsidioDe = subsidiosPendientes(subsidios ?? []);
+    const creditoDe = creditosVencidos(creditos ?? []);
     rows = (cartera ?? []).map((c: any) => ({
       ...c,
+      subsidio_pendiente: subsidioDe.get(c.prospect_id) ?? 0,
+      credito_vencido: creditoDe.get(c.prospect_id) ?? null,
       estado: gMap.get(c.prospect_id)?.estado ?? "sin_gestion",
       ultima_gestion_at: gMap.get(c.prospect_id)?.ultima_gestion_at ?? null,
       ultimo_canal: gMap.get(c.prospect_id)?.ultimo_canal ?? null,

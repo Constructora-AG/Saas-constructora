@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { syncAutorizado } from "@/lib/sync/auth";
 import { rest } from "@/lib/smarthome/client";
 import { PROJECTS } from "@/lib/smarthome/projects";
-import { computeCartera } from "@/lib/cartera/compute";
+import { computeCartera, creditoAparte } from "@/lib/cartera/compute";
 import { ventasRetiradas } from "@/lib/smarthome/vigencia";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
@@ -60,7 +60,8 @@ async function handler(req: NextRequest) {
               rest.getPaymentSummary(code, sale.prospectId),
               rest.getCustomerDetail(code, sale.prospectId).catch(() => undefined),
             ]);
-            const c = computeCartera(plan);
+            const proyecto = sale.project?.trim() ?? project.name;
+            const c = computeCartera(plan, new Date(), { creditoAparte: creditoAparte(proyecto) });
             const nombreRest = detail ? `${detail.firstName ?? ""} ${detail.lastName ?? ""}`.trim() : "";
             const cliente = nombreRest || biNames.get(sale.prospectId) || nombresPrevios.get(sale.prospectId) || sale.module;
             const celular =
@@ -69,7 +70,7 @@ async function handler(req: NextRequest) {
               prospect_id: sale.prospectId,
               customer_id: sale.customerId,
               project_code: code,
-              project_name: sale.project?.trim() ?? project.name,
+              project_name: proyecto,
               module: sale.module,
               cliente,
               identificacion: detail?.identificationNumber ?? "",
