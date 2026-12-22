@@ -1,10 +1,14 @@
-# Constructora Anaya Giraldo — instrucciones para Codex
+# Constructora Anaya Giraldo — instrucciones para agentes de IA
 
-Estas instrucciones son las reglas generales del proyecto. Aplícalas en todas las tareas y combínalas con las reglas específicas de la ruta o tipo de archivo que estés modificando.
+Este archivo es la fuente única de órdenes y directrices para los agentes de IA del proyecto (Codex, Claude Code y otros). `CLAUDE.md` solo lo importa. Las reglas generales de este archivo se aplican en todas las tareas; combínalas con las reglas especializadas de la ruta o tarea que corresponda.
 
-La fuente global canónica compartida con Codex y Claude Code es `.ai/instructions/project.instructions.md`. Léela cuando necesites confirmar o actualizar las reglas generales. Este archivo repite esas reglas esenciales porque Codex carga `AGENTS.md` como su memoria de proyecto.
+Toda la configuración especializada vive en `.claude/`:
 
-Las instrucciones adicionales de `.ai/instructions/` y los agentes de `.ai/agents/` son especializadas: aplícalas solo cuando la ruta o la tarea corresponda.
+- `.claude/instructions/`: reglas por tipo de archivo o tarea.
+- `.claude/agents/`: roles de revisión.
+- `.claude/skills/`: procedimientos paso a paso con sus scripts.
+
+Aplica los archivos especializados solo cuando la ruta o la tarea corresponda.
 
 ## Contexto técnico
 
@@ -50,11 +54,22 @@ Estas reglas aplican al modificar `app/**/*.tsx`, `app/**/*.css` o `app/**/*.ts`
 
 Lee el archivo correspondiente antes de trabajar en estas áreas:
 
-- Next.js App Router (`app/**`): `.ai/instructions/nextjs.instructions.md`. El proyecto usa Next.js 15.5: `params` y `cookies()` son asíncronos y no se usan APIs exclusivas de Next.js 16.
-- Seguridad (`app/api/**`, `lib/**`, `middleware.ts`, `supabase/**`): `.ai/instructions/security.instructions.md`. Toda ruta API autoriza al inicio con `lib/auth/servidor.ts` o `lib/sync/auth.ts`.
-- Comentarios en el código: `.ai/instructions/code-comments.instructions.md`. Comenta el porqué, no el qué.
-- Mensajes de commit: `.ai/instructions/commits.instructions.md`. Formato `tipo(alcance): resumen` en español, presente, minúscula inicial, sin punto final y máximo 72 caracteres.
-- Revisión de código: `.ai/agents/code-review.agent.md`.
+- Next.js App Router (`app/**`): [`.claude/instructions/nextjs.instructions.md`](.claude/instructions/nextjs.instructions.md). El proyecto usa Next.js 15.5: `params` y `cookies()` son asíncronos y no se usan APIs exclusivas de Next.js 16.
+- Interfaz web (`app/**/*.tsx`, `app/**/*.css`, `app/**/*.ts`): [`.claude/instructions/web-ui.instructions.md`](.claude/instructions/web-ui.instructions.md).
+- Seguridad (`app/api/**`, `lib/**`, `middleware.ts`, `supabase/**`): [`.claude/instructions/security.instructions.md`](.claude/instructions/security.instructions.md). Toda ruta API autoriza al inicio con `lib/auth/servidor.ts` o `lib/sync/auth.ts`.
+- Autenticación (por ejemplo `lib/auth/invitationCallback.ts`): conserva la validación estricta de URLs, no expongas variables de entorno y verifica los consumidores existentes antes de cambiar contratos o aliases de compatibilidad.
+- Comentarios en el código: [`.claude/instructions/code-comments.instructions.md`](.claude/instructions/code-comments.instructions.md). Comenta el porqué, no el qué.
+- Mensajes de commit: [`.claude/instructions/commits.instructions.md`](.claude/instructions/commits.instructions.md). Formato `tipo(alcance): resumen` en español, presente, minúscula inicial, sin punto final y máximo 72 caracteres.
+- Revisión de código: [`.claude/agents/code-review.agent.md`](.claude/agents/code-review.agent.md).
+- Correr pruebas y tipos: [`.claude/agents/test-runner.agent.md`](.claude/agents/test-runner.agent.md). Sin tocar producción y sin modificar código; reporta cada fallo con su causa.
+- Correos HTML (`public/auth-emails/**/*.html`): [`.claude/agents/email-accessibility.agent.md`](.claude/agents/email-accessibility.agent.md) y la sección «Reglas para correos HTML» de este archivo.
+
+## Skills
+
+Sigue el `SKILL.md` correspondiente cuando la tarea coincida:
+
+- [`red-green-proof`](.claude/skills/red-green-proof/SKILL.md): al corregir un error, demuestra con una prueba que falla sin el arreglo y pasa con él.
+- [`design-qa`](.claude/skills/design-qa/SKILL.md): antes de dar por terminada una pantalla, revisa estados, contraste, foco, tamaño de controles y 320 px.
 
 ## Reglas para correos HTML
 

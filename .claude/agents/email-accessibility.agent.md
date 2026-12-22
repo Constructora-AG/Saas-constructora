@@ -1,8 +1,7 @@
 ---
-description: 'Revisa y mejora plantillas de correo HTML transaccional con foco en accesibilidad, contraste y compatibilidad entre clientes de correo.'
-name: 'Email Accessibility Reviewer'
-model: GPT-4.1
-tools: ['codebase', 'edit/editFiles', 'problems', 'search', 'openSimpleBrowser']
+name: email-accessibility
+description: Revisa y mejora plantillas de correo HTML transaccional con foco en accesibilidad, contraste y compatibilidad entre clientes de correo. Úsalo al crear o cambiar archivos de public/auth-emails/**/*.html o cuando pidan revisar un correo de invitación o recuperación.
+tools: Read, Grep, Glob, Edit
 ---
 
 # Email Accessibility Reviewer
