@@ -29,7 +29,7 @@ interface Respuesta {
 }
 
 const MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-const fechaCorta = (iso: string | null) => (iso ? `${Number(iso.slice(8, 10))} ${MESES_CORTOS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : "—");
+export const fechaCorta = (iso: string | null) => (iso ? `${Number(iso.slice(8, 10))} ${MESES_CORTOS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : "—");
 
 /** Resultado de un cliente del informe frente a Smarthome (texto + ícono). */
 function ResultadoCliente({ v }: { v: VerificacionCliente }) {
@@ -164,16 +164,18 @@ const CLASES: { id: ClasePago; label: string }[] = [
   { id: "anticipo", label: "Anticipo" },
   { id: "mora_recuperada", label: "Mora recuperada" },
   { id: "separacion", label: "Separación" },
+  { id: "contado", label: "Venta de contado" },
 ];
 const NOMBRE_CLASE = Object.fromEntries(CLASES.map((c) => [c.id, c.label])) as Record<ClasePago, string>;
 
 /** Vista opcional: cada pago del mes con la cuota que paga y en qué parte del recaudo entra. */
-function PagosDelMes({ pagos }: { pagos: PagoMes[] }) {
+export function PagosDelMes({ pagos, etiqueta = "Pagos del mes según Smarthome" }: { pagos: PagoMes[]; etiqueta?: string }) {
   const uid = useId();
   const [abierto, setAbierto] = useState(false);
   const [clase, setClase] = useState<ClasePago | "todas">("todas");
   const visibles = useMemo(() => (clase === "todas" ? pagos : pagos.filter((p) => p.clase === clase)), [pagos, clase]);
   if (!pagos.length) return null;
+  const hayContado = pagos.some((p) => p.clase === "contado");
   const total = visibles.reduce((t, p) => t + p.monto, 0);
   const r = { textAlign: "right" as const };
   // Encabezado fijo: la tabla tiene altura máxima y se desplaza por dentro.
@@ -182,23 +184,23 @@ function PagosDelMes({ pagos }: { pagos: PagoMes[] }) {
     <div style={{ display: "grid", gap: 8 }}>
       <div>
         <button type="button" className="btn btn-ghost btn-sm" aria-expanded={abierto} aria-controls={`${uid}-pagos`} onClick={() => setAbierto((a) => !a)}>
-          {abierto ? "Ocultar los pagos del mes ▴" : `Ver los ${pagos.length} pagos del mes ▾`}
+          {abierto ? "Ocultar los pagos del mes ▴" : `Ver los ${pagos.length} ${pagos.length === 1 ? "pago" : "pagos"} del mes ▾`}
         </button>
       </div>
       <div id={`${uid}-pagos`} hidden={!abierto} style={{ display: abierto ? "grid" : "none", gap: 8 }}>
         <label className="field" style={{ maxWidth: 280 }}>Mostrar
           <select className="input" value={clase} onChange={(e) => setClase(e.target.value as ClasePago | "todas")}>
             <option value="todas">Todos los pagos ({pagos.length})</option>
-            {CLASES.map((c) => {
+            {CLASES.filter((c) => c.id !== "contado" || hayContado).map((c) => {
               const n = pagos.filter((p) => p.clase === c.id).length;
               return <option key={c.id} value={c.id} disabled={!n}>{c.label} ({n})</option>;
             })}
           </select>
         </label>
         {/* Altura máxima para que un mes con muchos pagos no alargue el panel; enfocable para desplazarla con el teclado. */}
-        <div className="table-wrap table-scroll" tabIndex={0} role="region" aria-label="Pagos del mes según Smarthome (desplazable)"
+        <div className="table-wrap table-scroll" tabIndex={0} role="region" aria-label={`${etiqueta} (desplazable)`}
           style={{ maxHeight: "min(60vh, 520px)", overflow: "auto" }}>
-          <table className="clean" aria-label="Pagos del mes según Smarthome" style={{ fontSize: 12.5 }}>
+          <table className="clean tabla-compacta" aria-label={etiqueta} style={{ fontSize: 12.5 }}>
             <thead>
               <tr>
                 <th scope="col" style={cab}>Fecha</th>
@@ -218,8 +220,9 @@ function PagosDelMes({ pagos }: { pagos: PagoMes[] }) {
                   <td className="num" style={{ ...r, whiteSpace: "nowrap" }}>{COP.format(p.monto)}</td>
                   <td style={{ minWidth: 130, whiteSpace: "normal" }}>
                     {NOMBRE_CLASE[p.clase]}
-                    <span className="cc-dias">cuota que vence {fechaCorta(p.venceCuota)}</span>
-                    {p.ventaRetirada && <span className="cc-dias">Venta retirada de Smarthome</span>}
+                    <span className="cc-dias">vence {fechaCorta(p.venceCuota)}</span>
+                    {p.ventaRetirada && <span className="cc-dias" title="La venta ya no está en Smarthome; el pago sí cuenta en su mes">Venta retirada</span>}
+                    {p.registradoTarde && <span className="cc-dias" title="Entró a Smarthome después del cierre del mes">Registrado tarde</span>}
                   </td>
                 </tr>
               ))}
@@ -234,7 +237,7 @@ function PagosDelMes({ pagos }: { pagos: PagoMes[] }) {
           </table>
         </div>
         <span className="muted" style={{ fontSize: 12 }}>
-          El recaudo real son todos los pagos menos las separaciones. «Anticipo» paga una cuota que vence después del mes; «Mora recuperada», una que venció antes.
+          El recaudo real son todos los pagos menos las separaciones{hayContado && " y las ventas de contado"}. «Anticipo» paga una cuota que vence después del mes; «Mora recuperada», una que venció antes.
         </span>
       </div>
     </div>

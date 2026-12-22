@@ -50,13 +50,17 @@ interface Bloque {
 type CampoProyecto = "real" | "programado" | "mora" | "carteraTotal";
 
 /** Construye los bloques del cuadro (mismo orden que el Excel). */
-function bloquesDe(c: Cuadro): Bloque[] {
+export function bloquesDe(c: Cuadro): Bloque[] {
   const valor = (k: number, proyecto: string | null, campo: CampoProyecto): number | null => {
     const r = c.meses[k].resumen;
     if (!r) return null;
     if (proyecto === null) return r.subtotal[campo];
-    return (r.proyectos.find((p) => p.proyecto === proyecto) as ResumenProyecto)[campo];
+    // Un mes manual no tiene «Aqua» único y uno generado no tiene las etapas: ahí no hay dato.
+    const p: ResumenProyecto | undefined = r.proyectos.find((x) => x.proyecto === proyecto);
+    return p ? p[campo] : null;
   };
+  // Solo los proyectos que aparecen en algún mes del año (las etapas de Aqua o Aqua único).
+  const proyectos = PROYECTOS_INFORME.filter((p) => c.meses.some((m) => m.resumen?.proyectos.some((x) => x.proyecto === p.id)));
   const serie = (proyecto: string | null, campo: CampoProyecto) => c.meses.map((_, k) => valor(k, proyecto, campo));
   const suma = (xs: (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0);
   const ultimoValor = (xs: (number | null)[]) => [...xs].reverse().find((x) => x !== null) ?? null;
@@ -67,17 +71,20 @@ function bloquesDe(c: Cuadro): Bloque[] {
     nota,
     columnaFinal: "Total año",
     filas: [
-      ...PROYECTOS_INFORME.map((p) => { const xs = serie(p.id, campo); return { etiqueta: p.nombre, valores: xs, final: suma(xs), formato: "cop" as const }; }),
+      ...proyectos.map((p) => { const xs = serie(p.id, campo); return { etiqueta: p.nombre, valores: xs, final: suma(xs), formato: "cop" as const }; }),
       { etiqueta: "Subtotal", valores: serie(null, campo), final: suma(serie(null, campo)), formato: "cop", tipo: "subtotal" },
       { etiqueta: "Acumulado", valores: acumulado, final: null, formato: "cop", tipo: "acumulado" },
     ],
   });
+  // Un saldo se lee en el último mes con informe para todos los proyectos: los que ya no están ese
+  // mes (las etapas de Aqua, desde que es un solo proyecto) no traen su saldo viejo.
+  const ultimoMes = c.meses.reduce((u, m, k) => (m.resumen ? k : u), -1);
   const saldo = (titulo: string, nota: string, campo: "mora" | "carteraTotal", nombre: string): Bloque => ({
     titulo,
     nota,
     columnaFinal: "Último mes",
     filas: [
-      ...PROYECTOS_INFORME.map((p) => { const xs = serie(p.id, campo); return { etiqueta: p.nombre, valores: xs, final: ultimoValor(xs), formato: "cop" as const }; }),
+      ...proyectos.map((p) => { const xs = serie(p.id, campo); return { etiqueta: p.nombre, valores: xs, final: xs[ultimoMes] ?? null, formato: "cop" as const }; }),
       { etiqueta: "Subtotal", valores: serie(null, campo), final: ultimoValor(serie(null, campo)), formato: "cop", tipo: "subtotal" },
     ],
   });
@@ -92,7 +99,7 @@ function bloquesDe(c: Cuadro): Bloque[] {
       nota: "Recaudo real ÷ recaudo programado. La columna final es el del año (acumulados).",
       columnaFinal: "Año",
       filas: [
-        ...PROYECTOS_INFORME.map((p) => {
+        ...proyectos.map((p) => {
           const r = serie(p.id, "real"), g = serie(p.id, "programado");
           return { etiqueta: p.nombre, valores: ratio(r, g), final: suma(g) ? suma(r) / suma(g) : null, formato: "pct" as const };
         }),

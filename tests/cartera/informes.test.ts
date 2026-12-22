@@ -4,6 +4,10 @@ import test from "node:test";
 import {
   calcularResumen,
   carteraAtipica,
+  ESTADOS_ACTUALIZABLES,
+  aplicarSmarthome,
+  conservarSmarthome,
+  proyectosDe,
   formatoVariacion,
   informeAnterior,
   construirCuadroAnual,
@@ -167,4 +171,93 @@ test("el adjunto máximo cabe en el límite de 4,5 MB de Vercel con margen para 
   const base64 = Math.ceil(MAX_ADJUNTO_INFORME_BYTES / 3) * 4;
   assert.ok(MAX_DATAURL_INFORME >= base64, "un archivo del tamaño máximo debe pasar la validación del servidor");
   assert.ok(MAX_DATAURL_INFORME + 200_000 < 4.5 * 1000 * 1000, "el cuerpo completo debe quedar por debajo de 4,5 MB");
+});
+
+// ── Informes generados desde SmartHome ──
+
+test("un informe generado no deja cambiar las cifras de SmartHome, solo las de Cascada Real", () => {
+  const actual = {
+    cifras: [
+      { proyecto: "aqua" as const, recaudo_pagado: 1, recaudo_programado: 2, mora: 3, cartera_total: 4 },
+      { proyecto: "lotes_manantial" as const, recaudo_pagado: 5, recaudo_programado: 6, mora: 7, cartera_total: 8 },
+    ],
+    separaciones: [{ proyecto: "lotes_manantial" as const, cliente: "Beto", lote: "14", manzana: "4", valor: 3 }],
+    mora_destacada: [],
+  };
+  const patch = {
+    cifras: [
+      { proyecto: "lotes_manantial" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 0 }, // intento de borrar la mora
+      { proyecto: "cascada_real_e1" as const, recaudo_pagado: 9, recaudo_programado: 9, mora: 9, cartera_total: 9 },
+    ],
+    separaciones: [],
+  };
+  conservarSmarthome(patch, actual);
+  assert.deepEqual(patch.cifras.map((c) => [c.proyecto, c.mora]), [["aqua", 3], ["lotes_manantial", 7], ["cascada_real_e1", 9]]);
+  assert.deepEqual(patch.separaciones, actual.separaciones); // la separación de SmartHome no se puede quitar
+  assert.equal("mora_destacada" in patch, false); // lo que no vino en el body no se toca
+});
+
+test("un informe generado lleva Aqua como un solo proyecto y solo pide Cascada para enviarse", () => {
+  assert.deepEqual(proyectosDe("smarthome").map((p) => p.id), ["cascada_real_e1", "aqua", "lotes_manantial"]);
+  assert.deepEqual(proyectosDe("manual").map((p) => p.id), ["cascada_real_e1", "aqua_e1", "aqua_e2", "lotes_manantial"]);
+  const generadas = [
+    { proyecto: "aqua" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 0 },
+    { proyecto: "lotes_manantial" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 0 },
+  ];
+  assert.deepEqual(faltantesParaEnviar({ cifras: generadas, separaciones: [], analisis: null, origen: "smarthome" }), ["Cifras de Cascada Real Etapa 1"]);
+  assert.equal(calcularResumen(generadas, [], "smarthome").proyectos.length, 3);
+});
+
+test("al actualizar desde SmartHome cambian Aqua y Lotes, y lo de Cascada Real se conserva", () => {
+  const cascada = { proyecto: "cascada_real_e1" as const, recaudo_pagado: 9, recaudo_programado: 9, mora: 9, cartera_total: 9 };
+  const actual = {
+    cifras: [{ proyecto: "lotes_manantial" as const, recaudo_pagado: 5, recaudo_programado: 6, mora: 106, cartera_total: 847 }, cascada],
+    separaciones: [{ proyecto: "cascada_real_e1" as const, cliente: "Carlos", lote: "", manzana: "", valor: 2 }],
+    mora_destacada: [],
+  };
+  const nuevo = {
+    cifras: [{ proyecto: "lotes_manantial" as const, recaudo_pagado: 5, recaudo_programado: 6, mora: 65, cartera_total: 779 }],
+    separaciones: [],
+    mora_destacada: [{ proyecto: "lotes_manantial" as const, cliente: "Ana", prospect_id: "A", detalle: "", valor: 1 }],
+  };
+  const r = aplicarSmarthome(actual, nuevo);
+  assert.deepEqual(r.cifras.map((c) => [c.proyecto, c.mora]), [["lotes_manantial", 65], ["cascada_real_e1", 9]]);
+  assert.deepEqual(r.separaciones, actual.separaciones);
+  assert.deepEqual(r.mora_destacada, nuevo.mora_destacada);
+  assert.equal(r.cambio, true);
+  // Sin cambios en SmartHome no hay nada que registrar, aunque el orden de las filas sea otro.
+  assert.equal(aplicarSmarthome(r, { ...nuevo, cifras: [...nuevo.cifras] }).cambio, false);
+  assert.equal(aplicarSmarthome({ ...r, cifras: [...r.cifras].reverse() }, nuevo).cambio, false);
+  assert.deepEqual(ESTADOS_ACTUALIZABLES, ["borrador", "observado", "enviado"]); // aprobado queda fijo
+});
+
+test("actualizar sin cambios no cuenta como cambio aunque la base devuelva los campos en otro orden", () => {
+  const nuevo = {
+    cifras: [{ proyecto: "aqua" as const, recaudo_pagado: 1, recaudo_programado: 2, mora: 3, cartera_total: 4 }],
+    separaciones: [{ proyecto: "aqua" as const, cliente: "Ana", lote: "1", manzana: "2", valor: 5 }],
+    mora_destacada: [{ proyecto: "aqua" as const, cliente: "Ana", prospect_id: "p", detalle: "d", valor: 3 }],
+  };
+  // jsonb no conserva el orden de las claves.
+  const alReves = <T extends object>(xs: T[]) => xs.map((x) => Object.fromEntries(Object.entries(x).reverse()) as T);
+  const guardado = { cifras: alReves(nuevo.cifras), separaciones: alReves(nuevo.separaciones), mora_destacada: alReves(nuevo.mora_destacada) };
+  assert.equal(aplicarSmarthome(guardado, nuevo).cambio, false);
+  assert.equal(aplicarSmarthome({ ...guardado, cifras: [{ ...guardado.cifras[0], mora: 9 }] }, nuevo).cambio, true);
+});
+
+test("en el cuadro anual, «Último mes» de mora y cartera suma el subtotal aunque cambien los proyectos", async () => {
+  const { bloquesDe } = await import("@/app/cartera/_informes/CuadroAnual");
+  const nov: CifraProyecto[] = [
+    { proyecto: "aqua", recaudo_pagado: 2, recaudo_programado: 0, mora: 7, cartera_total: 70 },
+    { proyecto: "lotes_manantial", recaudo_pagado: 8, recaudo_programado: 6, mora: 5, cartera_total: 50 },
+  ];
+  const cuadro = construirCuadroAnual([
+    { id: "o", periodo: "2026-10-01", estado: "aprobado", cifras: OCTUBRE, separaciones: [] },
+    { id: "n", periodo: "2026-11-01", estado: "enviado", cifras: nov, separaciones: [], origen: "smarthome" },
+  ], 2026);
+  for (const [titulo, total] of [["Cartera total en mora", 12], ["Cartera total", 120]] as const) {
+    const filas = bloquesDe(cuadro).find((b) => b.titulo === titulo)!.filas;
+    const proyectos = filas.filter((f) => f.tipo !== "subtotal");
+    assert.equal(proyectos.reduce((t, f) => t + (f.final ?? 0), 0), total);
+    assert.equal(filas.find((f) => f.tipo === "subtotal")!.final, total);
+  }
 });

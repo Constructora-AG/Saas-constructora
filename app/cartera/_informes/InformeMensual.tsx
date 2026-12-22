@@ -5,8 +5,10 @@
 // del mes cerrado y la acción que le toca a cada quien (registrar,
 // continuar, corregir, revisar o ver). El formulario, la revisión y el
 // historial se abren en el panel lateral, como la ficha de un cliente.
+// Desde nov 2026 el informe se genera desde SmartHome el primer día del mes
+// siguiente; aquí también se puede generar a mano si aún no aparece.
 // ════════════════════════════════════════════════════════════════════
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ConfirmarEliminacion } from "@/app/components/ConfirmarEliminacion";
 import {
   EVENTO_INFORMES,
@@ -22,7 +24,8 @@ import { COP, Cumplimiento, EstadoBadge, abrirAdjunto, fmtFechaHora, pct } from 
 import { InformeForm, type ClienteCartera, type GuardarInforme } from "./InformeForm";
 import { InformeDetalle, type AccionRevision } from "./InformeDetalle";
 import { CuadroAnual } from "./CuadroAnual";
-import { EstadoComparacion } from "./ReferenciaSmarthome";
+import { EstadoComparacion, fechaCorta } from "./ReferenciaSmarthome";
+import { PRIMER_PERIODO_AUTOMATICO, hoyColombia, rangoCorte, ultimoPeriodoCerrado } from "@/lib/cartera/informeSmarthome";
 
 export type { ClienteCartera };
 
@@ -40,12 +43,9 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-/** Mes que corresponde informar: el mes anterior al actual (YYYY-MM-01). */
+/** Mes que corresponde informar: el último ya terminado (YYYY-MM-01). */
 function periodoAInformar(): string {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  return ultimoPeriodoCerrado(hoyColombia());
 }
 
 export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCartera[]; puedeRevisar: boolean }) {
@@ -59,6 +59,11 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
   const [descartarHacia, setDescartarHacia] = useState<Panel | undefined>(undefined);
   const confirmarDescartar = descartarHacia !== undefined;
   const [porEliminar, setPorEliminar] = useState<InformeResumen | null>(null);
+  const [generando, setGenerando] = useState(false);
+  // Aparte del error de carga: si se mezclaran, un fallo al generar escondería el botón para reintentar.
+  const [errorGen, setErrorGen] = useState<string | null>(null);
+  // Resultado de «Actualizar ahora con SmartHome», para mostrarlo tras volver a montar el detalle.
+  const [avisoSh, setAvisoSh] = useState<{ id: string; texto: string } | null>(null);
   // Pie fijo del panel: las vistas dibujan ahí sus acciones (siempre al borde inferior, sin tapar contenido).
   const [pie, setPie] = useState<HTMLDivElement | null>(null);
 
@@ -78,6 +83,9 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
 
   const actual = panel && (panel.modo === "ver" || panel.modo === "editar") ? informes.find((i) => i.id === panel.id) ?? null : null;
   const editando = panel?.modo === "nuevo" || panel?.modo === "editar";
+  // Para lo que termina después de una espera: si en ese momento hay cambios sin guardar.
+  const sinGuardar = useRef(false);
+  useEffect(() => { sinGuardar.current = editando && sucio; }, [editando, sucio]);
 
   /** Cambia de panel; si hay cambios sin guardar, pide confirmación primero. */
   const ir = useCallback((destino: Panel) => {
@@ -120,9 +128,27 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
     }
   }
 
+  /** Genera desde SmartHome el informe del período cerrado y lo abre para completar Cascada y el análisis. */
+  async function generarDesdeSmarthome(p: string) {
+    setGenerando(true);
+    setMsg(null);
+    setErrorGen(null);
+    try {
+      const r = await api<{ informe: InformeResumen }>("/api/cartera/informes/generar", { method: "POST", body: JSON.stringify({ periodo: p.slice(0, 7) }) });
+      reemplazar(r.informe);
+      // Si mientras tanto se empezó a editar otro informe, no se cierra: se perdería lo escrito.
+      if (!sinGuardar.current) setPanel({ modo: "editar", id: r.informe.id });
+      setMsg(`Informe de ${nombrePeriodo(p)} generado desde SmartHome. Completa Cascada Real y el análisis.`);
+    } catch (e) {
+      setErrorGen(e instanceof Error ? e.message : "No se pudo generar el informe");
+    } finally {
+      setGenerando(false);
+    }
+  }
+
   async function revisar(inf: InformeResumen, accion: AccionRevision, nota: string): Promise<string | null> {
     try {
-      const r = await api<{ informe: InformeResumen }>("/api/cartera/informes", { method: "PATCH", body: JSON.stringify({ id: inf.id, accion, nota }) });
+      const r = await api<{ informe: InformeResumen }>("/api/cartera/informes", { method: "PATCH", body: JSON.stringify({ id: inf.id, accion, nota, visto: inf.updated_at }) });
       reemplazar(r.informe);
       const txt = accion === "aprobar" ? "aprobado" : accion === "devolver" ? "devuelto con observaciones" : "reabierto para corrección";
       setMsg(`Informe de ${nombrePeriodo(inf.periodo)} ${txt}.`);
@@ -162,7 +188,10 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
   const periodo = periodoAInformar();
   // La tarjeta muestra el último informe registrado (la lista viene del más reciente al más antiguo).
   const ultimo = informes[0] ?? null;
-  const subUltimo = ultimo ? calcularResumen(ultimo.cifras, ultimo.separaciones).subtotal : null;
+  const subUltimo = ultimo ? calcularResumen(ultimo.cifras, ultimo.separaciones, ultimo.origen).subtotal : null;
+  // Desde PRIMER_PERIODO_AUTOMATICO el informe no se digita: se genera desde SmartHome.
+  const automatico = periodo >= PRIMER_PERIODO_AUTOMATICO;
+  const corte = rangoCorte(periodo);
   // ¿Falta el informe del mes cerrado? (se avisa; se crea con «Nuevo informe»).
   const faltaDelMes = !cargando && !errorCarga && !informes.some((i) => i.periodo === periodo);
   // Todo lo que espera acción de este usuario: quien revisa, los enviados;
@@ -208,7 +237,9 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
     detalle = <span style={{ color: "var(--high)" }}>{errorCarga}</span>;
     accion = { texto: "Reintentar", primaria: false, onClick: () => void cargar() };
   } else if (!ultimo) {
-    detalle = <>Aún no hay informes registrados. Usa «Nuevo informe» para registrar el de {nombrePeriodo(periodo)}.</>;
+    detalle = automatico
+      ? <>Aún no hay informes. El de {nombrePeriodo(periodo)} se genera desde SmartHome; usa «Generar desde SmartHome» si aún no aparece.</>
+      : <>Aún no hay informes registrados. Usa «Nuevo informe» para registrar el de {nombrePeriodo(periodo)}.</>;
   } else if (ultimo.estado === "borrador") {
     detalle = <>Borrador de {ultimo.creado_por ?? "—"} · actualizado {fmtFechaHora(ultimo.updated_at)}</>;
     accion = { texto: "Continuar informe", primaria: true, onClick: () => abrir(ultimo) };
@@ -243,9 +274,18 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => ir({ modo: "historial" })} disabled={cargando && informes.length === 0}>
               Historial de informes ({informes.length})
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => ir({ modo: "nuevo" })} disabled={cargando && informes.length === 0}>
-              + Nuevo informe
-            </button>
+            {automatico ? (
+              faltaDelMes && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => void generarDesdeSmarthome(periodo)} disabled={generando}
+                  aria-label={`Generar desde SmartHome el informe de ${nombrePeriodo(periodo)}`}>
+                  {generando ? "Generando…" : "Generar desde SmartHome"}
+                </button>
+              )
+            ) : (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => ir({ modo: "nuevo" })} disabled={cargando && informes.length === 0}>
+                + Nuevo informe
+              </button>
+            )}
           </div>
         </div>
 
@@ -263,7 +303,7 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
             </div>
             <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
               {pendientes.map((i) => {
-                const sub = calcularResumen(i.cifras, i.separaciones).subtotal;
+                const sub = calcularResumen(i.cifras, i.separaciones, i.origen).subtotal;
                 return (
                   <li key={i.id} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderTop: "1px solid var(--border)" }}>
                     <div style={{ flex: "1 1 240px", minWidth: 0 }}>
@@ -297,6 +337,7 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
                 {ultimo ? `Último informe · ${nombrePeriodo(ultimo.periodo)}` : "Último informe"}
               </h3>
               {ultimo && <EstadoBadge estado={ultimo.estado} />}
+              {ultimo?.origen === "smarthome" && <span className="muted" style={{ fontSize: 12 }}>Generado desde SmartHome</span>}
               {subUltimo && subUltimo.cumplimiento !== null && <Cumplimiento valor={subUltimo.cumplimiento} />}
               {ultimo && resultadoSh(ultimo)}
             </div>
@@ -312,12 +353,15 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
         {faltaDelMes && ultimo && (
           <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, color: "var(--text-2)" }}>
             <IconAlert width={15} height={15} style={{ color: "var(--warn)", flex: "none" }} aria-hidden="true" />
-            <span>Aún no se ha registrado el informe de <b>{nombrePeriodo(periodo)}</b>. Créalo con «Nuevo informe».</span>
+            {automatico
+              ? <span>El informe de <b>{nombrePeriodo(periodo)}</b> (del {fechaCorta(corte.desde)} al {fechaCorta(corte.hasta)}) se genera solo el primer día del mes siguiente, cuando SmartHome termina de sincronizarse. Si aún no aparece, usa «Generar desde SmartHome».</span>
+              : <span>Aún no se ha registrado el informe de <b>{nombrePeriodo(periodo)}</b>. Créalo con «Nuevo informe».</span>}
           </div>
         )}
         <div aria-live="polite">
           {msg && <div style={{ fontSize: 12.5, color: "var(--ok)", fontWeight: 600 }}><span aria-hidden="true">✓ </span>{msg}</div>}
           {errorCarga && informes.length > 0 && <div role="alert" style={{ fontSize: 12.5, color: "var(--high)" }}>{errorCarga}</div>}
+          {errorGen && <div role="alert" style={{ fontSize: 12.5, color: "var(--high)" }}>No se generó el informe: {errorGen}</div>}
         </div>
         </div>
       </section>
@@ -360,6 +404,8 @@ export function InformeMensual({ clientes, puedeRevisar }: { clientes: ClienteCa
                   onEliminar={() => setPorEliminar(actual)}
                   onRevisar={(a, nota) => revisar(actual, a, nota)}
                   onAbrirAdjunto={() => void verAdjunto(actual.id)}
+                  onActualizado={(inf, texto) => { setAvisoSh({ id: inf.id, texto }); reemplazar(inf); }}
+                  avisoSmarthome={avisoSh?.id === actual.id ? avisoSh.texto : null}
                   pie={pie}
                 />
               ) : (
@@ -433,7 +479,7 @@ export function Historial({ informes, puedeRevisar, onAbrir }: {
           <tbody>
             {informes.length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 18 }}>Aún no hay informes registrados.</td></tr>}
             {informes.map((i) => {
-              const s = calcularResumen(i.cifras, i.separaciones).subtotal;
+              const s = calcularResumen(i.cifras, i.separaciones, i.origen).subtotal;
               const txt = i.estado === "enviado" && puedeRevisar ? "Revisar" : i.estado === "observado" ? "Corregir" : i.estado === "borrador" ? "Continuar" : "Ver";
               return (
                 <tr key={i.id}>

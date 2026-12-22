@@ -10,15 +10,38 @@
 //   · Indicador de cartera = cartera en mora / cartera total.
 // ════════════════════════════════════════════════════════════════════
 
-/** Proyectos del informe, separados como en el cuadro de control (Excel). */
+/**
+ * Todos los proyectos que puede tener un informe. Los informes manuales separan
+ * Aqua en dos etapas (como el cuadro de control en Excel); los generados desde
+ * SmartHome lo reportan como uno solo, porque SmartHome no distingue etapas.
+ */
 export const PROYECTOS_INFORME = [
   { id: "cascada_real_e1", nombre: "Cascada Real Etapa 1" },
   { id: "aqua_e1", nombre: "Aqua Etapa 1" },
   { id: "aqua_e2", nombre: "Aqua Etapa 2" },
+  { id: "aqua", nombre: "Aqua Club Residencial" },
   { id: "lotes_manantial", nombre: "Lotes Reserva del Manantial" },
 ] as const;
 
 export type ProyectoInforme = (typeof PROYECTOS_INFORME)[number]["id"];
+
+/** «manual»: lo digita cartera. «smarthome»: lo genera la app al corte del mes. */
+export type OrigenInforme = "manual" | "smarthome";
+
+/** Cascada Real no está en SmartHome: en un informe generado se sigue digitando. */
+export const PROYECTO_MANUAL: ProyectoInforme = "cascada_real_e1";
+/** Proyectos que se calculan desde SmartHome en un informe generado. */
+export const PROYECTOS_SMARTHOME: ProyectoInforme[] = ["aqua", "lotes_manantial"];
+
+const IDS_POR_ORIGEN: Record<OrigenInforme, ProyectoInforme[]> = {
+  manual: ["cascada_real_e1", "aqua_e1", "aqua_e2", "lotes_manantial"],
+  smarthome: ["cascada_real_e1", "aqua", "lotes_manantial"],
+};
+
+/** Proyectos que lleva un informe según su origen, en el orden del cuadro de control. */
+export function proyectosDe(origen: OrigenInforme = "manual") {
+  return PROYECTOS_INFORME.filter((p) => IDS_POR_ORIGEN[origen].includes(p.id));
+}
 
 export const NOMBRE_PROYECTO: Record<ProyectoInforme, string> = Object.fromEntries(
   PROYECTOS_INFORME.map((p) => [p.id, p.nombre]),
@@ -89,9 +112,11 @@ export function esEstadoInforme(v: unknown): v is EstadoInforme {
   return typeof v === "string" && v in ESTADOS_INFORME;
 }
 
-export type AccionInforme = "creado" | "guardado" | "enviado" | "aprobado" | "devuelto" | "reabierto";
+export type AccionInforme = "generado" | "actualizado" | "creado" | "guardado" | "enviado" | "aprobado" | "devuelto" | "reabierto";
 
 export const ACCION_LABEL: Record<AccionInforme, string> = {
+  generado: "Generó el informe desde SmartHome",
+  actualizado: "Actualizó las cifras desde SmartHome",
   creado: "Creó el informe",
   guardado: "Guardó cambios",
   enviado: "Envió a revisión",
@@ -113,6 +138,11 @@ export interface InformeResumen {
   id: string;
   periodo: string; // YYYY-MM-DD (día 1)
   estado: EstadoInforme;
+  origen: OrigenInforme;
+  /** Período del informe (solo informes generados): del primero al último día del mes. */
+  corte_desde: string | null;
+  corte_hasta: string | null;
+  generado_at: string | null;
   cifras: CifraProyecto[];
   separaciones: SeparacionInforme[];
   mora_destacada: MoraDestacada[];
@@ -131,7 +161,7 @@ export interface InformeResumen {
 
 /** Columnas de la lista: el dataUrl del adjunto solo se pide al abrirlo. */
 export const COLUMNAS_LISTA =
-  "id, periodo, estado, cifras, separaciones, mora_destacada, analisis, recomendaciones, adjunto_nombre:adjunto->>name, observaciones, historial, creado_por, enviado_at, revisado_por, revisado_at, created_at, updated_at";
+  "id, periodo, estado, origen, corte_desde, corte_hasta, generado_at, cifras, separaciones, mora_destacada, analisis, recomendaciones, adjunto_nombre:adjunto->>name, observaciones, historial, creado_por, enviado_at, revisado_por, revisado_at, created_at, updated_at";
 
 // ── Periodo ─────────────────────────────────────────────────────────
 
@@ -178,8 +208,8 @@ export interface ResumenInforme {
 
 const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 
-export function calcularResumen(cifras: CifraProyecto[], separaciones: SeparacionInforme[]): ResumenInforme {
-  const proyectos = PROYECTOS_INFORME.map(({ id, nombre }) => {
+export function calcularResumen(cifras: CifraProyecto[], separaciones: SeparacionInforme[], origen: OrigenInforme = "manual"): ResumenInforme {
+  const proyectos = proyectosDe(origen).map(({ id, nombre }) => {
     const c = cifras.find((x) => x.proyecto === id);
     const pagado = c?.recaudo_pagado ?? 0;
     const sep = separaciones.filter((s) => s.proyecto === id).reduce((s, x) => s + x.valor, 0);
@@ -204,16 +234,55 @@ export function calcularResumen(cifras: CifraProyecto[], separaciones: Separacio
 }
 
 /** Qué falta para poder enviar a revisión (vacío = completo). */
-export function faltantesParaEnviar(i: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; analisis: string | null }): string[] {
+export function faltantesParaEnviar(i: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; analisis: string | null; origen?: OrigenInforme }): string[] {
   const faltan: string[] = [];
-  for (const p of PROYECTOS_INFORME) {
+  for (const p of proyectosDe(i.origen)) {
     if (!i.cifras.some((c) => c.proyecto === p.id)) faltan.push(`Cifras de ${p.nombre}`);
   }
-  const r = calcularResumen(i.cifras, i.separaciones);
+  const r = calcularResumen(i.cifras, i.separaciones, i.origen);
   for (const p of r.proyectos) {
     if (p.real < 0) faltan.push(`${p.nombre}: las separaciones superan el recaudo pagado`);
   }
   return faltan;
+}
+
+// ── Informes generados desde SmartHome ──────────────────────────────
+
+/** Un informe generado sigue tomando las cifras de SmartHome hasta que se aprueba. */
+export const ESTADOS_ACTUALIZABLES: EstadoInforme[] = ["borrador", "observado", "enviado"];
+
+type ContenidoInforme = { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; mora_destacada: MoraDestacada[] };
+
+/** Informe generado con lo nuevo de SmartHome: reemplaza Aqua y Lotes y conserva lo de Cascada Real. */
+export function aplicarSmarthome(actual: ContenidoInforme, nuevo: ContenidoInforme): ContenidoInforme & { cambio: boolean } {
+  const mezclar = <T extends { proyecto: ProyectoInforme }>(guardado: T[], calculado: T[]) =>
+    [...calculado.filter((x) => x.proyecto !== PROYECTO_MANUAL), ...guardado.filter((x) => x.proyecto === PROYECTO_MANUAL)];
+  const r = {
+    cifras: mezclar(actual.cifras, nuevo.cifras),
+    separaciones: mezclar(actual.separaciones, nuevo.separaciones),
+    mora_destacada: mezclar(actual.mora_destacada, nuevo.mora_destacada),
+  };
+  // Mismo orden de filas y de campos en ambos lados (jsonb no conserva el de los campos): solo
+  // cuenta como cambio una cifra, separación o cliente distinto.
+  const fila = (x: object) => JSON.stringify(Object.entries(x).sort(([a], [b]) => a.localeCompare(b)));
+  const firma = (c: ContenidoInforme) => JSON.stringify([c.cifras, c.separaciones, c.mora_destacada].map((xs) => xs.map(fila).sort()));
+  return { ...r, cambio: firma(r) !== firma(actual) };
+}
+
+/**
+ * Cambios aceptados de un usuario en un informe generado: lo de SmartHome no se
+ * edita a mano (solo cambia al actualizarse desde SmartHome) y del body solo entra
+ * lo de Cascada Real. Modifica `patch` (campos ya validados).
+ */
+export function conservarSmarthome(
+  patch: { cifras?: unknown; separaciones?: unknown; mora_destacada?: unknown },
+  actual: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; mora_destacada: MoraDestacada[] },
+): void {
+  const mezclar = <T extends { proyecto: ProyectoInforme }>(guardado: T[], nuevo: T[]) =>
+    [...guardado.filter((x) => x.proyecto !== PROYECTO_MANUAL), ...nuevo.filter((x) => x.proyecto === PROYECTO_MANUAL)];
+  if (patch.cifras !== undefined) patch.cifras = mezclar(actual.cifras, patch.cifras as CifraProyecto[]);
+  if (patch.separaciones !== undefined) patch.separaciones = mezclar(actual.separaciones, patch.separaciones as SeparacionInforme[]);
+  if (patch.mora_destacada !== undefined) patch.mora_destacada = mezclar(actual.mora_destacada, patch.mora_destacada as MoraDestacada[]);
 }
 
 // ── Comparación con el informe anterior ─────────────────────────────
@@ -385,7 +454,7 @@ export interface CuadroAnual {
  * los meses sin aprobar quedan vacíos (cifras oficiales).
  */
 export function construirCuadroAnual(
-  informes: Pick<InformeResumen, "id" | "periodo" | "estado" | "cifras" | "separaciones">[],
+  informes: (Pick<InformeResumen, "id" | "periodo" | "estado" | "cifras" | "separaciones"> & { origen?: OrigenInforme })[],
   anio: number,
   soloAprobados = false,
 ): CuadroAnual {
@@ -396,7 +465,7 @@ export function construirCuadroAnual(
       mes: k + 1,
       periodo,
       informe: inf ? { id: inf.id, estado: inf.estado } : null,
-      resumen: inf ? calcularResumen(inf.cifras, inf.separaciones) : null,
+      resumen: inf ? calcularResumen(inf.cifras, inf.separaciones, inf.origen) : null,
     };
   });
   const ultimo = meses.reduce((u, m, k) => (m.resumen ? k : u), -1);

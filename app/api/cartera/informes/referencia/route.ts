@@ -73,7 +73,8 @@ export async function GET(req: NextRequest) {
       todas<AbonoSH>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto, motivo_retiro").ilike("project_name", LOTES).gte("fecha", ini).lte("fecha", fin).order("id").range(d, h)),
       todas<ClienteCarteraSH>((d, h) => supa.from("cartera").select("prospect_id, cliente, module, project_name, vigente").order("prospect_id").range(d, h)),
       todas<{ periodo: string; cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; mora_destacada: MoraDestacada[] }>((d, h) => {
-        const q = supa.from("cartera_informes").select("periodo, cifras, separaciones, mora_destacada");
+        // Solo los informes digitados a mano: los generados ya son cifras de SmartHome.
+        const q = supa.from("cartera_informes").select("periodo, cifras, separaciones, mora_destacada").eq("origen", "manual");
         return (periodo ? q.eq("periodo", periodo) : q.gte("periodo", `${anioN}-01-01`).lte("periodo", `${anioN}-12-01`)).order("periodo").range(d, h);
       }),
     ]);

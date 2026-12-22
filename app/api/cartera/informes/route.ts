@@ -6,6 +6,7 @@ import { limpiarAdjunto } from "@/lib/aaa/prefacturas";
 import {
   COLUMNAS_LISTA,
   MAX_DATAURL_INFORME,
+  conservarSmarthome,
   TEXTO_LIMITE_ADJUNTO,
   faltantesParaEnviar,
   limpiarCifras,
@@ -18,8 +19,11 @@ import {
   type CifraProyecto,
   type EstadoInforme,
   type EventoHistorial,
+  type MoraDestacada,
+  type OrigenInforme,
   type SeparacionInforme,
 } from "@/lib/cartera/informes";
+import { PRIMER_PERIODO_AUTOMATICO } from "@/lib/cartera/informeSmarthome";
 
 // ════════════════════════════════════════════════════════════════════
 // /api/cartera/informes — informes mensuales de gestión de cartera.
@@ -27,8 +31,12 @@ import {
 //   POST   crea un borrador { periodo: "YYYY-MM", cifras, separaciones,
 //          mora_destacada, analisis, recomendaciones, adjunto?, enviar? }
 //   PATCH  { id, accion: "guardar" | "enviar" | "aprobar" | "devolver" | "reabrir", nota?, ...campos }
+//          «aprobar» exige además visto: el updated_at del informe que se está revisando
 //   DELETE ?id=<uuid>    solo borradores
 // Ver y subir: módulo «cartera». Aprobar/devolver/reabrir: permiso «cartera_revision».
+// Los informes generados desde SmartHome (origen «smarthome», ver ./generar) solo
+// aceptan cambios en Cascada Real, análisis, recomendaciones y adjunto: sus cifras
+// de SmartHome y su mes quedan como se generaron.
 // ════════════════════════════════════════════════════════════════════
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -92,7 +100,7 @@ export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
   if (id !== null) {
     if (!UUID.test(id)) return error("Id inválido");
-    const { data, error: e } = await supa.from("cartera_informes").select(`${COLUMNAS_LISTA}, adjunto`).eq("id", id).maybeSingle();
+    const { data, error: e } = await supa.from("cartera_informes").select(`${COLUMNAS_LISTA}, adjunto, detalle`).eq("id", id).maybeSingle();
     if (e) return error(e.message, 500);
     if (!data) return error("Informe no encontrado", 404);
     return NextResponse.json({ informe: data });
@@ -110,6 +118,9 @@ export async function POST(req: NextRequest) {
 
   const periodo = periodoDesdeMes(b.periodo);
   if (!periodo) return error("Elige el mes del informe");
+  if (periodo >= PRIMER_PERIODO_AUTOMATICO) {
+    return error(`El informe de ${nombrePeriodo(periodo)} se genera desde SmartHome el primer día del mes siguiente. Usa «Generar desde SmartHome».`, 409);
+  }
 
   let campos: Record<string, unknown>;
   try {
@@ -164,12 +175,13 @@ export async function PATCH(req: NextRequest) {
   const supa = supabaseAdmin();
   const { data: actual, error: e0 } = await supa
     .from("cartera_informes")
-    .select("id, periodo, estado, cifras, separaciones, analisis, historial")
+    .select("id, periodo, estado, origen, updated_at, cifras, separaciones, mora_destacada, analisis, historial")
     .eq("id", b.id)
     .maybeSingle();
   if (e0) return error(e0.message, 500);
   if (!actual) return error("Informe no encontrado", 404);
   const estado = actual.estado as EstadoInforme;
+  const origen = (actual.origen ?? "manual") as OrigenInforme;
   const historial = (Array.isArray(actual.historial) ? actual.historial : []) as EventoHistorial[];
   const patch: Record<string, unknown> = {};
 
@@ -182,9 +194,19 @@ export async function PATCH(req: NextRequest) {
     } catch (e) {
       return error(e instanceof Error ? e.message : "Datos inválidos");
     }
-    if (b.periodo !== undefined) {
+    if (origen === "smarthome") {
+      conservarSmarthome(patch, {
+        cifras: (actual.cifras ?? []) as CifraProyecto[],
+        separaciones: (actual.separaciones ?? []) as SeparacionInforme[],
+        mora_destacada: (actual.mora_destacada ?? []) as MoraDestacada[],
+      });
+    } else if (b.periodo !== undefined) {
       const periodo = periodoDesdeMes(b.periodo);
       if (!periodo) return error("Elige el mes del informe");
+      // Ocuparía el lugar del que se genera desde SmartHome (hay uno solo por mes).
+      if (periodo !== actual.periodo && periodo >= PRIMER_PERIODO_AUTOMATICO) {
+        return error(`El informe de ${nombrePeriodo(periodo)} se genera desde SmartHome; elige un mes anterior.`, 409);
+      }
       patch.periodo = periodo;
     }
     if (accion === "enviar") {
@@ -192,6 +214,7 @@ export async function PATCH(req: NextRequest) {
         cifras: (patch.cifras ?? actual.cifras ?? []) as CifraProyecto[],
         separaciones: (patch.separaciones ?? actual.separaciones ?? []) as SeparacionInforme[],
         analisis: (patch.analisis !== undefined ? patch.analisis : actual.analisis) as string | null,
+        origen,
       });
       if (faltan.length) return NextResponse.json({ error: "Falta información para enviar a revisión", faltan }, { status: 400 });
       patch.estado = "enviado";
@@ -210,6 +233,10 @@ export async function PATCH(req: NextRequest) {
       patch.historial = [...historial, evento(u, "reabierto", nota)];
     } else {
       if (estado !== "enviado") return error("Solo se revisan informes enviados a revisión.", 409);
+      // Las cifras se actualizan hasta la aprobación: se aprueba lo que se vio, no una versión posterior.
+      if (accion === "aprobar" && b.visto !== actual.updated_at) {
+        return error("El informe cambió desde que lo abriste. Recarga la página y revisa las cifras antes de aprobarlo.", 409);
+      }
       if (accion === "devolver" && !nota) return error("Escribe las observaciones para quien subió el informe.");
       patch.estado = accion === "aprobar" ? "aprobado" : "observado";
       patch.observaciones = accion === "aprobar" ? null : nota;
@@ -221,19 +248,20 @@ export async function PATCH(req: NextRequest) {
     return error("Acción inválida");
   }
 
-  // Solo actualiza si nadie cambió el estado mientras tanto.
+  // Solo actualiza si nadie cambió el informe mientras tanto (otra persona o la actualización diaria).
   const { data, error: e } = await supa
     .from("cartera_informes")
     .update(patch)
     .eq("id", b.id)
     .eq("estado", estado)
+    .eq("updated_at", actual.updated_at)
     .select(COLUMNAS_LISTA)
     .maybeSingle();
   if (e) {
     if (e.code === "23505") return error("Ya existe un informe de ese mes.", 409);
     return error(e.message, 500);
   }
-  if (!data) return error("El informe cambió de estado mientras lo editabas. Recarga la lista.", 409);
+  if (!data) return error("Alguien cambió el informe al mismo tiempo. Vuelve a intentarlo; si sigue igual, recarga la página.", 409);
   return NextResponse.json({ ok: true, informe: data });
 }
 

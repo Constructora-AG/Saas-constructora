@@ -32,7 +32,8 @@ export interface ClienteSH { cliente: string | null; module: string | null }
 export interface SeparacionSH { prospect_id: string; cliente: string; unidad: string; valor: number }
 
 /** Qué paga un pago del mes: decide en qué parte del recaudo entra. */
-export type ClasePago = "separacion" | "del_mes" | "anticipo" | "mora_recuperada";
+/** «contado» solo existe en los informes generados (ventas de contado de Aqua, que van aparte). */
+export type ClasePago = "separacion" | "del_mes" | "anticipo" | "mora_recuperada" | "contado";
 
 /** Un pago de cuota inicial del mes, tal como entra en la referencia. */
 export interface PagoMes {
@@ -47,6 +48,8 @@ export interface PagoMes {
   clase: ClasePago;
   /** La venta ya no está en SmartHome (el pago sí entra en su mes). */
   ventaRetirada: boolean;
+  /** Entró a SmartHome después del cierre del período (solo informes generados). */
+  registradoTarde?: boolean;
 }
 
 export interface ReferenciaLotes {
@@ -228,7 +231,7 @@ export interface ClienteCarteraSH { prospect_id: string; cliente: string | null;
 /** Proyecto del informe → patrón del proyecto en Smarthome (null: no está en Smarthome). */
 export function proyectoSmarthome(proyecto: string): RegExp | null {
   if (proyecto === "lotes_manantial") return /manantial/i;
-  if (proyecto === "aqua_e1" || proyecto === "aqua_e2") return /aqua/i;
+  if (proyecto === "aqua_e1" || proyecto === "aqua_e2" || proyecto === "aqua") return /aqua/i;
   return null; // Cascada Real Etapa 1
 }
 

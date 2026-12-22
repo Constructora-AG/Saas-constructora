@@ -1,7 +1,8 @@
 "use client";
 // Formulario por secciones del informe mensual de cartera (crear / editar).
 // Mismo orden que el informe de gestión: periodo → cifras por proyecto →
-// separaciones → clientes en mora → análisis → adjunto.
+// separaciones → clientes en mora → análisis → adjunto. En un informe generado
+// desde SmartHome solo se edita Cascada Real (no está en SmartHome) y los textos.
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { IconAlert } from "../../icons";
@@ -10,11 +11,13 @@ import {
   MESES_CORTOS,
   NOMBRE_PROYECTO,
   PROYECTOS_INFORME,
+  PROYECTO_MANUAL,
   calcularResumen,
   informeAnterior,
   faltantesParaEnviar,
   nombrePeriodo,
   periodoDesdeMes,
+  proyectosDe,
   type AdjuntoInforme,
   type CifraProyecto,
   type InformeResumen,
@@ -44,7 +47,6 @@ interface SepForm { proyecto: ProyectoInforme; cliente: string; lote: string; ma
 interface MoraForm { proyecto: ProyectoInforme; cliente: string; prospect_id: string | null; detalle: string; valor: string }
 
 const CIFRA0: CifraForm = { recaudo_pagado: "", recaudo_programado: "", mora: "", cartera_total: "", sinMovimiento: false };
-const PROY0: ProyectoInforme = "lotes_manantial";
 
 /** Mes anterior al actual en formato YYYY-MM (el informe suele ser del mes cerrado). */
 function mesAnterior(): string {
@@ -55,6 +57,10 @@ function mesAnterior(): string {
 }
 
 const aTexto = (n: number) => (n ? String(n) : "0");
+
+const MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+/** "2026-10-30" → "30 de octubre de 2026". */
+const fechaLarga = (iso: string | null) => (iso ? `${Number(iso.slice(8, 10))} de ${MESES_LARGOS[Number(iso.slice(5, 7)) - 1]} de ${iso.slice(0, 4)}` : "—");
 
 /** ["A", "B", "C"] → "A, B y C". */
 const listaNatural = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} y ${xs[xs.length - 1]}`);
@@ -98,6 +104,17 @@ export function InformeForm({
   pie?: HTMLElement | null;
 }) {
   const uid = useId();
+  const origen = informe?.origen ?? "manual";
+  const generado = origen === "smarthome";
+  // Generado: Aqua y Lotes vienen de SmartHome y quedan fijos; se edita Cascada Real.
+  const editables = useMemo(() => (generado ? proyectosDe(origen).filter((p) => p.id === PROYECTO_MANUAL) : proyectosDe(origen)), [generado, origen]);
+  const esEditable = (p: ProyectoInforme) => editables.some((x) => x.id === p);
+  const PROY0: ProyectoInforme = generado ? PROYECTO_MANUAL : "lotes_manantial";
+  const fijas = useMemo(() => ({
+    cifras: generado ? (informe?.cifras ?? []).filter((c) => c.proyecto !== PROYECTO_MANUAL) : [],
+    separaciones: generado ? (informe?.separaciones ?? []).filter((x) => x.proyecto !== PROYECTO_MANUAL) : [],
+    mora_destacada: generado ? (informe?.mora_destacada ?? []).filter((x) => x.proyecto !== PROYECTO_MANUAL) : [],
+  }), [generado, informe]);
   const [periodo, setPeriodo] = useState(informe ? informe.periodo.slice(0, 7) : periodoSugerido ?? mesAnterior());
   const [cifras, setCifras] = useState<Record<ProyectoInforme, CifraForm>>(() => {
     const base = {} as Record<ProyectoInforme, CifraForm>;
@@ -118,8 +135,8 @@ export function InformeForm({
     for (const p of PROYECTOS_INFORME) base[p.id] = informe?.cifras.find((x) => x.proyecto === p.id)?.justificacion_cartera ?? "";
     return base;
   });
-  const [seps, setSeps] = useState<SepForm[]>(() => (informe?.separaciones ?? []).map((s) => ({ ...s, valor: String(s.valor) })));
-  const [moras, setMoras] = useState<MoraForm[]>(() => (informe?.mora_destacada ?? []).map((m) => ({ ...m, valor: String(m.valor) })));
+  const [seps, setSeps] = useState<SepForm[]>(() => (informe?.separaciones ?? []).filter((s) => esEditable(s.proyecto)).map((s) => ({ ...s, valor: String(s.valor) })));
+  const [moras, setMoras] = useState<MoraForm[]>(() => (informe?.mora_destacada ?? []).filter((m) => esEditable(m.proyecto)).map((m) => ({ ...m, valor: String(m.valor) })));
   const [analisis, setAnalisis] = useState(informe?.analisis ?? "");
   const [recomendaciones, setRecomendaciones] = useState(informe?.recomendaciones ?? "");
   const [adjunto, setAdjunto] = useState<AdjuntoInforme | null | undefined>(undefined);
@@ -143,8 +160,8 @@ export function InformeForm({
       if (n === null || n < 0) { errores.push(`${campo}: valor inválido`); return 0; }
       return n;
     };
-    const cs: CifraProyecto[] = [];
-    for (const p of PROYECTOS_INFORME) {
+    const cs: CifraProyecto[] = [...fijas.cifras];
+    for (const p of editables) {
       const c = cifras[p.id];
       const algunValor = CAMPOS.some((f) => c[f.key].trim() !== "");
       const justificacion_cartera = justif[p.id].trim() || null;
@@ -160,15 +177,15 @@ export function InformeForm({
         });
       }
     }
-    const ss: SeparacionInforme[] = seps.map((s, i) => ({ proyecto: s.proyecto, cliente: s.cliente.trim(), lote: s.lote.trim(), manzana: s.manzana.trim(), valor: num(s.valor, `Separación ${i + 1}`) }));
-    const ms: MoraDestacada[] = moras.map((m, i) => ({ proyecto: m.proyecto, cliente: m.cliente.trim(), prospect_id: m.prospect_id, detalle: m.detalle.trim(), valor: num(m.valor, `Cliente en mora ${i + 1}`) }));
+    const ss: SeparacionInforme[] = [...fijas.separaciones, ...seps.map((s, i) => ({ proyecto: s.proyecto, cliente: s.cliente.trim(), lote: s.lote.trim(), manzana: s.manzana.trim(), valor: num(s.valor, `Separación ${i + 1}`) }))];
+    const ms: MoraDestacada[] = [...fijas.mora_destacada, ...moras.map((m, i) => ({ proyecto: m.proyecto, cliente: m.cliente.trim(), prospect_id: m.prospect_id, detalle: m.detalle.trim(), valor: num(m.valor, `Cliente en mora ${i + 1}`) }))];
     return { cifras: cs, separaciones: ss, mora_destacada: ms, errores };
-  }, [cifras, justif, seps, moras]);
+  }, [cifras, justif, seps, moras, fijas, editables]);
 
-  const resumen = useMemo(() => calcularResumen(datos.cifras, datos.separaciones), [datos]);
+  const resumen = useMemo(() => calcularResumen(datos.cifras, datos.separaciones, origen), [datos, origen]);
   const pendientes = useMemo(
-    () => PROYECTOS_INFORME.filter((p) => !datos.cifras.some((c) => c.proyecto === p.id)).map((p) => p.id),
-    [datos],
+    () => proyectosDe(origen).filter((p) => !datos.cifras.some((c) => c.proyecto === p.id)).map((p) => p.id),
+    [datos, origen],
   );
 
   // Al aparecer un error, se lleva el foco al mensaje (visible junto a los botones).
@@ -184,18 +201,19 @@ export function InformeForm({
   );
   const mesAnt = anterior ? MESES_CORTOS[Number(anterior.periodo.slice(5, 7)) - 1] : "";
   const periodoRepetido = periodoISO !== null && periodoISO !== informe?.periodo && periodosUsados.includes(periodoISO);
-  const totalSeps = datos.separaciones.reduce((s, x) => s + x.valor, 0);
+  const totalSeps = datos.separaciones.filter((x) => esEditable(x.proyecto)).reduce((s, x) => s + x.valor, 0);
+  const totalSepsFijas = fijas.separaciones.reduce((s, x) => s + x.valor, 0);
 
   async function guardar(enviar: boolean) {
     setError(null);
     setFaltan([]);
     if (!periodoISO) { setError("Elige el mes del informe."); return; }
-    if (periodoRepetido) { setError(`Ya existe un informe de ${nombrePeriodo(periodoISO)}. Ábrelo desde la lista.`); return; }
+    if (periodoRepetido && !generado) { setError(`Ya existe un informe de ${nombrePeriodo(periodoISO)}. Ábrelo desde la lista.`); return; }
     if (datos.errores.length) { setError("Revisa los valores marcados."); setFaltan(datos.errores); return; }
     if (datos.separaciones.some((s) => !s.cliente)) { setError("Cada separación necesita el nombre del cliente."); return; }
     if (datos.mora_destacada.some((m) => !m.cliente)) { setError("Cada cliente en mora necesita el nombre."); return; }
     if (enviar) {
-      const f = faltantesParaEnviar({ cifras: datos.cifras, separaciones: datos.separaciones, analisis });
+      const f = faltantesParaEnviar({ cifras: datos.cifras, separaciones: datos.separaciones, analisis, origen });
       if (f.length) { setError("Falta información para enviar a revisión. Puedes guardarlo como borrador mientras tanto."); setFaltan(f); return; }
     }
     setGuardando(enviar ? "enviar" : "borrador");
@@ -239,21 +257,31 @@ export function InformeForm({
       {/* 1. Periodo */}
       <section aria-labelledby={`${uid}-s1`} style={{ display: "grid", gap: 8 }}>
         <h3 id={`${uid}-s1`} className="section-title" style={{ margin: 0 }}>1. Mes del informe</h3>
-        <label className="field" style={{ maxWidth: 260 }}>Mes informado *
-          <input className="input" type="month" required value={periodo} aria-invalid={periodoRepetido || !periodoISO}
-            onChange={(e) => { marcar(); setPeriodo(e.target.value); }} />
-        </label>
-        {periodoRepetido && <span role="alert" style={{ color: "var(--high)", fontSize: 12.5 }}>Ya hay un informe de {nombrePeriodo(periodoISO!)}. Ábrelo desde la lista para editarlo.</span>}
+        {generado ? (
+          <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-2)" }}>
+            <b style={{ color: "var(--text)" }}>{nombrePeriodo(informe!.periodo)}</b> · generado desde SmartHome con corte
+            del {fechaLarga(informe!.corte_desde)} al {fechaLarga(informe!.corte_hasta)}. El mes no se puede cambiar.
+          </p>
+        ) : (
+          <>
+            <label className="field" style={{ maxWidth: 260 }}>Mes informado *
+              <input className="input" type="month" required value={periodo} aria-invalid={periodoRepetido || !periodoISO}
+                onChange={(e) => { marcar(); setPeriodo(e.target.value); }} />
+            </label>
+            {periodoRepetido && <span role="alert" style={{ color: "var(--high)", fontSize: 12.5 }}>Ya hay un informe de {nombrePeriodo(periodoISO!)}. Ábrelo desde la lista para editarlo.</span>}
+          </>
+        )}
       </section>
 
       {/* 2. Cifras */}
       <section aria-labelledby={`${uid}-s2`} style={{ display: "grid", gap: 10 }}>
         <h3 id={`${uid}-s2`} className="section-title" style={{ margin: 0 }}>2. Cifras por proyecto</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+          {generado && <>Aqua y Lotes vienen de SmartHome y no se editan (están en el resumen calculado). Aquí va solo Cascada Real, que no está en SmartHome. </>}
           Escribe los valores en pesos. Si un proyecto no tuvo movimiento en el mes, marca «Sin movimiento».
           {anterior && <> Bajo cada campo aparece el valor de {nombrePeriodo(anterior.periodo)} como referencia.</>}
         </p>
-        {PROYECTOS_INFORME.map((p) => {
+        {editables.map((p) => {
           const c = cifras[p.id];
           const incluido = c.sinMovimiento || CAMPOS.some((f) => c[f.key].trim() !== "");
           const previo = anterior?.cifras.find((x) => x.proyecto === p.id);
@@ -296,12 +324,13 @@ export function InformeForm({
         <h3 id={`${uid}-s3`} className="section-title" style={{ margin: 0 }}>3. Separaciones eliminadas del proyectado</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           Se restan del recaudo pagado del proyecto para obtener el recaudo real (cuota inicial sin separaciones).
+          {generado && <> SmartHome registró {fijas.separaciones.length} en Aqua y Lotes por <span className="num">{COP.format(totalSepsFijas)}</span>; esas no se editan. Aquí agrega solo las de Cascada Real.</>}
         </p>
         {seps.map((s, i) => (
           <div key={i} style={{ ...fila, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", alignItems: "end" }} role="group" aria-label={`Separación ${i + 1}`}>
             <label className="field">Proyecto
               <select className="input" value={s.proyecto} onChange={(e) => { marcar(); setSeps((a) => a.map((x, j) => (j === i ? { ...x, proyecto: e.target.value as ProyectoInforme } : x))); }}>
-                {PROYECTOS_INFORME.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                {editables.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
               </select>
             </label>
             <label className="field" style={{ gridColumn: "span 2" }}>Cliente *
@@ -330,6 +359,7 @@ export function InformeForm({
         <h3 id={`${uid}-s4`} className="section-title" style={{ margin: 0 }}>4. Clientes en mora destacados</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           Busca el cliente en la lista de cartera para vincularlo con su ficha; si no aparece, escribe el nombre.
+          {generado && <> SmartHome destacó {fijas.mora_destacada.length} {fijas.mora_destacada.length === 1 ? "cliente" : "clientes"} de Aqua y Lotes; se ven al abrir el informe. Aquí agrega solo los de Cascada Real.</>}
         </p>
         <datalist id={`${uid}-clientes`}>
           {clientes.map((c) => <option key={c.prospect_id} value={`${c.cliente} · ${c.project_name}`} />)}
@@ -342,7 +372,7 @@ export function InformeForm({
             </label>
             <label className="field">Proyecto
               <select className="input" value={m.proyecto} onChange={(e) => { marcar(); setMoras((a) => a.map((x, j) => (j === i ? { ...x, proyecto: e.target.value as ProyectoInforme } : x))); }}>
-                {PROYECTOS_INFORME.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                {editables.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
               </select>
             </label>
             <label className="field" style={{ gridColumn: "span 2" }}>Detalle

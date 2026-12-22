@@ -11,11 +11,14 @@ import {
   formatoVariacion,
   nombrePeriodo,
   type InformeResumen,
+  type ProyectoInforme,
   type ResumenInforme,
+  type ResumenProyecto,
 } from "@/lib/cartera/informes";
 import { IconAlert, IconChart, IconCoins, IconWallet } from "../../icons";
 import { COP, Cumplimiento, EstadoBadge, ResumenTabla, fmtFechaHora, pct } from "./comun";
 import { ReferenciaSmarthome } from "./ReferenciaSmarthome";
+import { DetalleSmarthome } from "./DetalleSmarthome";
 
 export type AccionRevision = "aprobar" | "devolver" | "reabrir";
 
@@ -45,11 +48,30 @@ function Variacion({ actual, anterior }: { actual: number; anterior: number | un
 /** Cifras de este informe frente al informe anterior, con las explicaciones de lo atípico. */
 function Comparacion({ informe, resumen, anterior }: { informe: InformeResumen; resumen: ResumenInforme; anterior: InformeResumen | null }) {
   if (!anterior) return <p className="muted" style={{ margin: 0, fontSize: 13 }}>No hay un informe anterior para comparar.</p>;
-  const previo = calcularResumen(anterior.cifras, anterior.separaciones);
+  const previo = calcularResumen(anterior.cifras, anterior.separaciones, anterior.origen);
+  const tuvo = (p: ProyectoInforme) => anterior.cifras.some((x) => x.proyecto === p);
+  // Aqua generado (un solo proyecto) frente a un informe manual: se compara con la suma de sus dos etapas.
+  const valorAnterior = (p: ProyectoInforme, k: CampoComparado): number | undefined => {
+    if (p === "aqua" && !tuvo("aqua") && (tuvo("aqua_e1") || tuvo("aqua_e2"))) {
+      return previo.proyectos.filter((x) => x.proyecto === "aqua_e1" || x.proyecto === "aqua_e2").reduce((t, x: ResumenProyecto) => t + x[k], 0);
+    }
+    const ant = previo.proyectos.find((x) => x.proyecto === p);
+    return tuvo(p) && ant ? ant[k] : undefined;
+  };
+  const cambioDeOrigen = (anterior.origen ?? "manual") !== (informe.origen ?? "manual");
   // Solo se muestran las explicaciones que existen (ya no se exigen).
   const atipicos = carteraAtipica(informe.cifras, anterior).filter((a) => a.justificacion);
   return (
     <>
+      {cambioDeOrigen && (
+        <div className="info-bar" role="note" style={{ margin: 0 }}>
+          <IconAlert />
+          <div>
+            {informe.origen === "smarthome" ? <>{nombrePeriodo(anterior.periodo)} se digitó a mano y este informe sale de SmartHome</> : <>{nombrePeriodo(anterior.periodo)} salió de SmartHome y este informe se digitó a mano</>}:
+            las cifras pueden diferir por cómo quedó registrado cada dato en SmartHome (por ejemplo, ventas nuevas o pagos corregidos), no necesariamente por un cambio real de la cartera.
+          </div>
+        </div>
+      )}
       <div className="table-wrap table-scroll">
         <table className="clean" aria-label={`Variación frente a ${nombrePeriodo(anterior.periodo)}`}>
           <thead>
@@ -60,15 +82,13 @@ function Comparacion({ informe, resumen, anterior }: { informe: InformeResumen; 
           </thead>
           <tbody>
             {resumen.proyectos.map((p) => {
-              const ant = previo.proyectos.find((x) => x.proyecto === p.proyecto);
-              const tenia = anterior.cifras.some((x) => x.proyecto === p.proyecto);
               return (
                 <tr key={p.proyecto}>
                   <td style={{ ...CELDA, whiteSpace: "normal", minWidth: 120 }}><b>{p.nombre}</b></td>
                   {COMPARADOS.map((c) => {
                     return (
                       <td key={c.key} style={CELDA}>
-                        <Variacion actual={p[c.key]} anterior={tenia && ant ? ant[c.key] : undefined} />
+                        <Variacion actual={p[c.key]} anterior={valorAnterior(p.proyecto, c.key)} />
                       </td>
                     );
                   })}
@@ -103,6 +123,8 @@ export function InformeDetalle({
   onEliminar,
   onRevisar,
   onAbrirAdjunto,
+  onActualizado,
+  avisoSmarthome,
   pie,
 }: {
   informe: InformeResumen;
@@ -113,11 +135,14 @@ export function InformeDetalle({
   onEliminar: () => void;
   onRevisar: (accion: AccionRevision, nota: string) => Promise<string | null>;
   onAbrirAdjunto: () => void;
+  /** Un informe generado se actualizó desde SmartHome (para refrescar la lista). */
+  onActualizado?: (i: InformeResumen, texto: string) => void;
+  avisoSmarthome?: string | null;
   /** Pie fijo del panel donde van las acciones (si no hay, quedan al final del contenido). */
   pie?: HTMLElement | null;
 }) {
   const uid = useId();
-  const resumen = useMemo(() => calcularResumen(informe.cifras, informe.separaciones), [informe]);
+  const resumen = useMemo(() => calcularResumen(informe.cifras, informe.separaciones, informe.origen), [informe]);
   const faltan = informe.estado === "borrador" ? faltantesParaEnviar(informe) : [];
   const [modo, setModo] = useState<"devolver" | "reabrir" | null>(null);
   const [nota, setNota] = useState("");
@@ -166,8 +191,16 @@ export function InformeDetalle({
         </div>
       )}
 
-      {/* Solo para quien revisa, y primero: lo que más revisa es si el recaudo del mes coincide con Smarthome. */}
-      {puedeRevisar && (
+      {/* Generado: el respaldo de sus cifras (pagos, crédito y ventas por revisar), para todos. */}
+      {informe.origen === "smarthome" && (
+        <section aria-labelledby={`${uid}-sh`} style={{ display: "grid", gap: 8 }}>
+          <h3 id={`${uid}-sh`} className="section-title" style={{ margin: 0 }}>Datos de SmartHome</h3>
+          <DetalleSmarthome informe={informe} onActualizado={onActualizado} aviso={avisoSmarthome} />
+        </section>
+      )}
+
+      {/* Manual: solo para quien revisa, y primero: lo que más revisa es si el recaudo del mes coincide con Smarthome. */}
+      {puedeRevisar && informe.origen !== "smarthome" && (
         <section aria-labelledby={`${uid}-sh`} style={{ display: "grid", gap: 8 }}>
           <h3 id={`${uid}-sh`} className="section-title" style={{ margin: 0 }}>Referencia Smarthome</h3>
           <ReferenciaSmarthome informe={informe} />
