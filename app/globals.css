@@ -406,6 +406,12 @@ table.clean td b { color: var(--text); font-weight: 600; }
 .drawer-title { font-size: 17px; font-weight: 700; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-close { border: none; background: none; cursor: pointer; font-size: 22px; line-height: 1; color: var(--muted, #6b7688); padding: 6px 10px; border-radius: 8px; }
 .drawer-close:hover { background: rgba(9, 24, 48, 0.06); color: inherit; }
+/* Acción del encabezado y su error: el error va debajo, a todo el ancho; en pantallas angostas
+   la acción también, para no recortar el título. */
+.drawer-accion { flex-shrink: 0; }
+.drawer-head:has(.drawer-accion) { flex-wrap: wrap; }
+.drawer-aviso { order: 2; flex-basis: 100%; color: var(--high); font-size: 13px; }
+@media (max-width: 560px) { .drawer-accion { order: 1; flex-basis: 100%; justify-content: center; } }
 .drawer-body { flex: 1; overflow-y: auto; padding: 18px 22px 40px; }
 /* Pie fijo del panel lateral: acciones siempre al borde inferior, sin tapar el contenido. */
 .drawer-foot { flex-shrink: 0; padding: 12px 22px; border-top: 1px solid var(--border); background: var(--surface); max-height: 50vh; overflow-y: auto; }

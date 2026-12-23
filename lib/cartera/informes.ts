@@ -239,6 +239,24 @@ export function faltantesDelInforme(i: { cifras: CifraProyecto[]; separaciones: 
   return faltan;
 }
 
+// ── Variable de recaudo ─────────────────────────────────────────────
+
+/**
+ * Bono del trabajador según el cumplimiento total del informe. `texto` es el tramo como lo define la
+ * empresa; entre uno y otro quedan huecos (90-91, 104-105), así que cada tramo llega hasta donde empieza
+ * el siguiente. Confirmado en dic 2026.
+ */
+export const TRAMOS_RECAUDO = [
+  { desde: 0.8, texto: "80 - 90 %", bono: 600_000 },
+  { desde: 0.91, texto: "91 - 104 %", bono: 900_000 },
+  { desde: 1.05, texto: "> 105 %", bono: 1_200_000 },
+] as const;
+
+/** Tramo ganado con ese cumplimiento, sin redondearlo. Null: por debajo del 80 % o sin programado. */
+export function tramoRecaudo(cumplimiento: number | null): (typeof TRAMOS_RECAUDO)[number] | null {
+  return cumplimiento === null ? null : TRAMOS_RECAUDO.findLast((t) => cumplimiento >= t.desde) ?? null;
+}
+
 // ── Informes generados desde SmartHome ──────────────────────────────
 
 /** Cascada Real no está en SmartHome, pero paga lo mismo cada mes (acordado en dic 2026). */

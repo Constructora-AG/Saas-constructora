@@ -16,12 +16,13 @@ import {
   type AdjuntoInforme,
   type InformeResumen,
 } from "@/lib/cartera/informes";
-import { IconAlert, IconChart } from "../../icons";
+import { IconAlert, IconChart, IconDownload } from "../../icons";
 import { COP, Cumplimiento, EstadoBadge, abrirAdjunto, fmtFechaHora, pct } from "./comun";
 import { InformeForm, type ClienteCartera, type GuardarInforme } from "./InformeForm";
 import { InformeDetalle } from "./InformeDetalle";
 import { CuadroAnual } from "./CuadroAnual";
 import { EstadoComparacion, fechaCorta } from "./ReferenciaSmarthome";
+import type { InformeParaPdf } from "@/lib/cartera/informePdf";
 import { hoyColombia, rangoCorte, ultimoPeriodoCerrado } from "@/lib/cartera/informeSmarthome";
 
 export type { ClienteCartera };
@@ -43,6 +44,39 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 /** Mes que corresponde informar: el último ya terminado (YYYY-MM-01). */
 function periodoAInformar(): string {
   return ultimoPeriodoCerrado(hoyColombia());
+}
+
+/** Botón del encabezado: descarga el informe abierto en PDF. */
+function DescargarPdf({ informe, anterior }: { informe: InformeResumen; anterior: InformeResumen | null }) {
+  const [generando, setGenerando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function descargar() {
+    setGenerando(true);
+    setError(null);
+    try {
+      // La lista no trae el detalle (pagos del mes): se pide el informe completo, con sus cifras al día.
+      const [{ informe: completo }, { descargarInformePdf }] = await Promise.all([
+        api<{ informe: InformeParaPdf }>(`/api/cartera/informes?id=${informe.id}`),
+        import("@/lib/cartera/informePdf"),
+      ]);
+      await descargarInformePdf(completo, anterior);
+    } catch (e) {
+      console.error("PDF del informe de cartera:", e);
+      setError("No se pudo generar el PDF. Revisa la conexión e inténtalo de nuevo.");
+    } finally {
+      setGenerando(false);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="btn btn-ghost btn-sm drawer-accion" onClick={() => void descargar()} disabled={generando}>
+        <IconDownload width={15} height={15} /> {generando ? "Generando…" : "Descargar PDF"}
+      </button>
+      {error && <div role="alert" className="drawer-aviso">{error}</div>}
+    </>
+  );
 }
 
 export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteCartera[]; puedeComparar: boolean }) {
@@ -284,6 +318,7 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
                   )}
                 </div>
               </div>
+              {panel.modo === "ver" && actual && <DescargarPdf key={actual.id} informe={actual} anterior={informeAnterior(informes, actual.periodo)} />}
               <button type="button" className="drawer-close" onClick={cerrar} aria-label="Cerrar panel" title="Cerrar (Esc)">×</button>
             </div>
             <div className="drawer-body">
