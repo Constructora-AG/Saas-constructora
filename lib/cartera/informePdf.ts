@@ -17,15 +17,14 @@ interface Fila { v: string[]; total?: boolean; color?: (RGB | undefined)[] }
 
 const N0 = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
 const N2 = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const N4 = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 /** Pesos completos, con centavos si los hay. */
 export function pesosPdf(n: number): string {
   const c = Math.round(n * 100) / 100; // solo quita el ruido de sumar decimales
   return `$ ${Number.isInteger(c) ? N0.format(c) : N2.format(c)}`;
 }
-/** Porcentaje sin redondear: se cortan los decimales después del cuarto. */
+/** Porcentaje sin redondear: se cortan los decimales después del segundo (79,999 % no puede leerse 80 %). */
 export function porcentajePdf(v: number | null): string {
-  return v === null ? "-" : `${N4.format(Math.trunc(v * 1e6 + Math.sign(v) * 1e-6) / 1e4)} %`;
+  return v === null ? "-" : `${N2.format(Math.trunc(v * 1e4 + Math.sign(v) * 1e-8) / 100)} %`;
 }
 /** Texto seguro para la fuente estándar (WinAnsi). */
 const sane = (s: string) => s.replace(/[‘’‚]/g, "'").replace(/[“”„]/g, '"').replace(/[–—−]/g, "-").replace(/…/g, "...").replace(/•/g, "-").replace(/\s/g, " ").replace(/[^ -ÿ]/g, "?");
@@ -136,7 +135,6 @@ export async function construirInformePdf(inf: InformeParaPdf, anterior: Informe
       { v: ["Total", pesosPdf(sub.real), pesosPdf(sub.programado), porcentajePdf(sub.cumplimiento), pesosPdf(sub.mora), pesosPdf(sub.carteraTotal)], total: true },
     ],
   );
-  parrafo("Recaudo real = pagos de cuota inicial del mes, sin separaciones. Cumplimiento = recaudo real / programado.", 7.8);
 
   // ── Variable de recaudo ──
   titulo("Variable de recaudo", 110);
@@ -162,7 +160,6 @@ export async function construirInformePdf(inf: InformeParaPdf, anterior: Informe
     texto(ganado ? pesosPdf(ganado.bono) : "Sin bono", x + 10, arriba - 38, 17, negrita, ganado ? verde : tinta);
     texto(`Cumplimiento: ${porcentajePdf(sub.cumplimiento)}`, x + 10, arriba - 55, 8.5, negrita);
   }
-  parrafo("Se calcula con el cumplimiento total del informe, sin redondear. Cada tramo llega hasta donde empieza el siguiente; menos de 80 % no tiene bono.", 7.5);
 
   if (anterior) {
     const previo = calcularResumen(anterior.cifras, anterior.separaciones, anterior.origen).subtotal;
@@ -174,7 +171,6 @@ export async function construirInformePdf(inf: InformeParaPdf, anterior: Informe
         return { v: [nombre, pesosPdf(a), pesosPdf(b), `${b > a ? "+ " : b < a ? "- " : ""}${pesosPdf(Math.abs(b - a))}`, a > 0 ? `${b > a ? "+" : ""}${porcentajePdf((b - a) / a)}` : "-"] };
       }),
     );
-    if (anterior.origen !== inf.origen) parrafo(`${nombrePeriodo(anterior.periodo)} se registró a mano; ${nombrePeriodo(inf.periodo)} sale de SmartHome.`, 7.8);
   }
 
   titulo("Clientes en mora");

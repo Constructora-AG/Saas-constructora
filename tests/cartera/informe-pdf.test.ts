@@ -17,10 +17,10 @@ test("los valores del PDF salen sin redondear", () => {
   assert.equal(pesosPdf(86_534_601), "$ 86.534.601");
   assert.equal(pesosPdf(5_977_588.5), "$ 5.977.588,50");
   assert.equal(pesosPdf(0.1 + 0.2), "$ 0,30");
-  assert.equal(porcentajePdf(1.26958878), "126,9588 %"); // se corta, no sube a 126,9589
-  assert.equal(porcentajePdf(0.7999999), "79,9999 %"); // sin bono: no puede leerse 80 %
-  assert.equal(porcentajePdf(0.29), "29,0000 %"); // 0.29 * 100 da 28,999… en coma flotante
-  assert.equal(porcentajePdf(-0.0845679), "-8,4567 %");
+  assert.equal(porcentajePdf(1.26958878), "126,95 %"); // se corta, no sube a 126,96
+  assert.equal(porcentajePdf(0.7999999), "79,99 %"); // sin bono: no puede leerse 80 %
+  assert.equal(porcentajePdf(0.29), "29,00 %"); // 0.29 * 100 da 28,999… en coma flotante
+  assert.equal(porcentajePdf(-0.0845679), "-8,45 %");
   assert.equal(porcentajePdf(null), "-");
 });
 
