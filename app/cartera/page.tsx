@@ -5,7 +5,7 @@ import { IconInfo } from "../icons";
 import Actualizado from "@/app/Actualizado";
 import { TIPO_SUBSIDIO, creditosVencidos, subsidiosPendientes } from "@/lib/cartera/compute";
 import { usuarioServidor } from "@/lib/auth/servidor";
-import { puedeVer } from "@/lib/auth/modulos";
+import { preparaInformes, revisaInformes } from "@/lib/auth/modulos";
 import { InformeMensual, type ClienteCartera } from "./_informes/InformeMensual";
 
 export const dynamic = "force-dynamic";
@@ -47,9 +47,8 @@ export default async function CarteraPage() {
     cobradores = soloCartera.length ? soloCartera : all;
   }
 
-  // Informe mensual de cartera: compararlo con SmartHome requiere el permiso «cartera_revision».
+  // Informe mensual: Operación lo prepara y Subgerencia (permiso «cartera_revision») lo revisa.
   const usuario = demo ? null : await usuarioServidor();
-  const puedeComparar = puedeVer(usuario, "cartera_revision");
   const clientes: ClienteCartera[] = rows.map((r) => ({ prospect_id: r.prospect_id, cliente: r.cliente, project_name: r.project_name, monto_en_mora: r.monto_en_mora }));
 
   return (
@@ -67,7 +66,7 @@ export default async function CarteraPage() {
         </div>
       )}
 
-      {!demo && <InformeMensual clientes={clientes} puedeComparar={puedeComparar} />}
+      {!demo && <InformeMensual clientes={clientes} puedePreparar={preparaInformes(usuario)} puedeRevisar={revisaInformes(usuario)} />}
 
       {rows.length === 0 ? (
         <div className="table-wrap" style={{ padding: 24 }}>

@@ -61,9 +61,9 @@ export const MODULOS: Modulo[] = [
   { id: "usuarios", label: "Usuarios y roles", href: "/usuarios", seccion: "Administración", soloSuperadmin: true },
   // Otorgable: la página no muestra el token (el acceso a los datos lo da el token, que entrega Gerencia).
   { id: "conector_mcp", label: "Conector Claude (MCP)", href: "/conector-mcp", seccion: "Administración" },
-  // Permiso: comparar los informes con SmartHome (dentro de /cartera). Los informes ya no se revisan: se
-  // conserva el id porque está guardado en los usuarios. Para verlos basta el módulo «cartera».
-  { id: "cartera_revision", label: "Comparar informes con SmartHome", href: "/cartera#informe-mensual", seccion: "Operación", permiso: true },
+  // Permiso de Subgerencia (dentro de /cartera): aprobar o devolver el informe mensual, descargarlo en PDF
+  // y compararlo con SmartHome. Para verlo basta el módulo «cartera».
+  { id: "cartera_revision", label: "Revisar informes de cartera (Subgerencia)", href: "/cartera#informe-mensual", seccion: "Operación", permiso: true },
 ];
 
 /** Módulos que cada rol ve por defecto. */
@@ -88,6 +88,19 @@ export function puedeVer(u: { rol: RolPlataforma; modulos?: string[] } | null | 
   const m = MODULOS.find((x) => x.id === moduloId);
   if (!m || m.soloSuperadmin) return false;
   return ROL_MODULOS[u.rol].includes(moduloId) || (u.modulos ?? []).includes(moduloId);
+}
+
+/**
+ * ¿Prepara el informe mensual de cartera (generarlo, Cascada Real, aprobarlo y enviarlo a Subgerencia)?
+ * Solo el rol Operación: ni el super admin, para que quien lo prepara y quien lo revisa sean distintos.
+ */
+export function preparaInformes(u: { rol: RolPlataforma } | null | undefined): boolean {
+  return u?.rol === "operacion";
+}
+
+/** ¿Revisa el informe mensual de cartera? Subgerencia (permiso por persona) o el super admin. */
+export function revisaInformes(u: { rol: RolPlataforma; modulos?: string[] } | null | undefined): boolean {
+  return puedeVer(u, "cartera_revision");
 }
 
 /** Módulo al que pertenece una ruta (la más específica). */

@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { syncAutorizado } from "@/lib/sync/auth";
 import { exigirModulo, esRespuestaAutorizacion } from "@/lib/auth/servidor";
+import { preparaInformes } from "@/lib/auth/modulos";
 import {
   COLUMNAS_LISTA,
   aplicarSmarthome,
   cascadaDelMes,
+  enPreparacion,
   nombrePeriodo,
   periodoDesdeMes,
   type CifraProyecto,
@@ -19,7 +21,6 @@ import {
   fechasDesistimiento,
   generarInformeSmarthome,
   hoyColombia,
-  informeCerrado,
   rangoCorte,
   ultimoPeriodoCerrado,
   type AbonoGen,
@@ -37,12 +38,13 @@ export const maxDuration = 60;
 //        1. genera el del último período cerrado si aún no existe (desde
 //           PRIMER_PERIODO_AUTOMATICO); si SmartHome aún no se sincronizó tras el
 //           cierre del mes, espera al día siguiente (así entran los pagos del último día);
-//        2. actualiza con SmartHome el informe del último mes terminado, que sigue abierto.
-//   POST { periodo: "YYYY-MM" } (módulo «cartera»): genera un período cerrado sin informe.
-//   POST { id, accion: "actualizar" } (módulo «cartera»): actualiza ya ese informe.
-// No hay revisión: el informe sale completo, con la cuota fija de Cascada Real. Sus cifras se
-// actualizan hasta que toca el del mes siguiente (`informeCerrado`); lo que cartera corrija de
-// Cascada Real y los textos no se tocan (lib/cartera/informes.ts).
+//        2. actualiza con SmartHome los informes que Operación aún prepara.
+//   POST { periodo: "YYYY-MM" } (rol Operación): genera un período cerrado sin informe.
+//   POST { id, accion: "actualizar" } (rol Operación): actualiza ya ese informe.
+// El informe sale «en preparación», con la cuota fija de Cascada Real propuesta. Operación la
+// confirma, lo aprueba y lo envía a Subgerencia; desde ahí sus cifras no cambian, salvo que lo
+// devuelva (`enPreparacion`). Lo que corrija de Cascada Real y los textos no se toca
+// (lib/cartera/informes.ts).
 // ════════════════════════════════════════════════════════════════════
 
 const PAGINA = 1000;
@@ -129,11 +131,11 @@ async function generar(supa: Supa, periodo: string, por: Por, cargar: () => Prom
   return { status: 200, body: { ok: true, generado: true, informe: data } };
 }
 
-/** Recalcula un informe generado con lo que hay hoy en SmartHome (no si ya está cerrado). */
+/** Recalcula un informe generado con lo que hay hoy en SmartHome (solo mientras Operación lo prepara). */
 async function actualizar(supa: Supa, actual: InformeGuardado, por: Por, datos: DatosSmarthome): Promise<Resultado> {
   if (actual.origen !== "smarthome") return { status: 409, body: { error: "Solo se actualizan los informes generados desde SmartHome." } };
-  if (informeCerrado({ ...actual, origen: "smarthome" })) {
-    return { status: 409, body: { error: `El informe de ${nombrePeriodo(actual.periodo)} está cerrado: sus cifras ya no cambian.` } };
+  if (!enPreparacion({ origen: "smarthome", estado: actual.estado })) {
+    return { status: 409, body: { error: `Operación ya aprobó el informe de ${nombrePeriodo(actual.periodo)}: sus cifras quedaron fijas.` } };
   }
   const inf = generarInformeSmarthome(actual.periodo, datos.cuotas, datos.abonos, datos.ventas, datos.sincronizado, datos.eventos);
   const r = aplicarSmarthome(actual, inf);
@@ -170,12 +172,11 @@ export async function GET(req: NextRequest) {
       generacion = r.status === 200 ? "generado" : r.body.error;
     }
 
-    // 2. El informe que sigue abierto (el del último mes terminado), con lo que SmartHome haya corregido.
-    const { data: abiertos, error } = await supa.from("cartera_informes").select(COLUMNAS_ACTUALIZAR).eq("origen", "smarthome").eq("periodo", periodo);
+    // 2. Los que Operación aún prepara (de cualquier mes), con lo que SmartHome haya corregido.
+    const { data: abiertos, error } = await supa.from("cartera_informes").select(COLUMNAS_ACTUALIZAR).eq("origen", "smarthome").in("estado", ["borrador", "observado"]);
     if (error) throw new Error(error.message);
     let actualizados = 0, conCambios = 0;
     for (const inf of (abiertos ?? []) as InformeGuardado[]) {
-      if (informeCerrado({ ...inf, origen: "smarthome" })) continue;
       const r = await actualizar(supa, inf, auto, await cargar());
       if (r.status === 200) { actualizados++; if (r.body.cambio) conCambios++; }
     }
@@ -189,6 +190,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const u = await exigirModulo("cartera");
   if (esRespuestaAutorizacion(u)) return u;
+  if (!preparaInformes(u)) return NextResponse.json({ error: "Solo Operación genera y actualiza los informes de cartera." }, { status: 403 });
   let b: Record<string, unknown> = {};
   try {
     const x: unknown = await req.json();

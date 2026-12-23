@@ -11,12 +11,12 @@ import {
   MESES_CORTOS,
   PROYECTOS_INFORME,
   construirCuadroAnual,
+  enPreparacion,
   nombrePeriodo,
   type CuadroAnual as Cuadro,
   type InformeResumen,
   type ResumenProyecto,
 } from "@/lib/cartera/informes";
-import { informeCerrado } from "@/lib/cartera/informeSmarthome";
 import { downloadBlob } from "@/lib/transporte/export";
 import { IconDownload } from "../../icons";
 import { COP, pct } from "./comun";
@@ -209,8 +209,9 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
     () => (bloqueSh ? ["graficas", "smarthome", ...bloques] : ["graficas", ...bloques]),
     [bloques, bloqueSh],
   );
-  // El único informe que todavía cambia (el del último mes terminado), si es de este año.
-  const abierto = informes.find((i) => i.periodo.startsWith(`${anio}-`) && !informeCerrado(i)) ?? null;
+  // Los informes del año que Operación aún prepara: sus cifras todavía cambian.
+  const preparando = informes.filter((i) => i.periodo.startsWith(`${anio}-`) && enPreparacion(i));
+  const sePrepara = (id: string | undefined) => preparando.some((i) => i.id === id);
 
   async function exportar() {
     setExportando(true);
@@ -227,7 +228,7 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
       for (const b of todos) {
         ws.addRow([]);
         ws.addRow([b.titulo.toUpperCase()]).font = { bold: true, color: { argb: "FF123A7A" } };
-        const head = ws.addRow([b.encabezado ?? "Proyecto", ...MESES_CORTOS.map((m, k) => (abierto && cuadro.meses[k].informe?.id === abierto.id ? `${m} (abierto)` : m)), b.columnaFinal]);
+        const head = ws.addRow([b.encabezado ?? "Proyecto", ...MESES_CORTOS.map((m, k) => (sePrepara(cuadro.meses[k].informe?.id) ? `${m} (en preparación)` : m)), b.columnaFinal]);
         head.font = { bold: true };
         head.eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF3FB" } }; });
         for (const f of b.filas) {
@@ -274,7 +275,7 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
                         {MESES_CORTOS[k]}
                       </button>
                     ) : MESES_CORTOS[k]}
-                    {abierto && m.informe?.id === abierto.id && (
+                    {sePrepara(m.informe?.id) && (
                       <span style={{ display: "block", fontSize: 10, fontWeight: 600, color: "var(--warn)", textTransform: "none", letterSpacing: 0 }}>
                         Abierto
                       </span>
@@ -338,9 +339,9 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
           No hay informes registrados de {anio}.
         </p>
       )}
-      {abierto && (
+      {preparando.length > 0 && (
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          {nombrePeriodo(abierto.periodo)} sigue abierto: sus cifras se actualizan cada día con SmartHome.
+          En preparación: {preparando.map((i) => nombrePeriodo(i.periodo)).join(", ")}. Sus cifras se actualizan cada día con SmartHome hasta que Operación apruebe el informe.
         </p>
       )}
       {bloqueSh && (

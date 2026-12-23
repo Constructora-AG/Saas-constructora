@@ -5,8 +5,8 @@
 // Muestra las ventas con mora vieja que siguen pagando y, por proyecto, los pagos del período y el crédito (tipo 5), que no suma en la cartera.
 // ════════════════════════════════════════════════════════════════════
 import { useCallback, useEffect, useState } from "react";
-import { NOMBRE_PROYECTO, type InformeResumen } from "@/lib/cartera/informes";
-import { DIAS_MORA_POR_REVISAR, DIAS_PAGO_RECIENTE, informeCerrado, ultimoDiaAbierto, type DetalleSmarthome as Detalle } from "@/lib/cartera/informeSmarthome";
+import { NOMBRE_PROYECTO, enPreparacion, type InformeResumen } from "@/lib/cartera/informes";
+import { DIAS_MORA_POR_REVISAR, DIAS_PAGO_RECIENTE, type DetalleSmarthome as Detalle } from "@/lib/cartera/informeSmarthome";
 import { COP, fmtFechaHora } from "./comun";
 import { PagosDelMes, fechaCorta } from "./ReferenciaSmarthome";
 
@@ -99,8 +99,10 @@ function PorRevisar({ ventas }: { ventas: Detalle["porRevisar"] }) {
   );
 }
 
-export function DetalleSmarthome({ informe, onActualizado, aviso = null }: {
+export function DetalleSmarthome({ informe, puedeActualizar, onActualizado, aviso = null }: {
   informe: InformeResumen;
+  /** Solo quien prepara el informe pide la actualización. */
+  puedeActualizar: boolean;
   onActualizado?: (i: InformeResumen, texto: string) => void;
   /** Resultado de la última actualización: el panel se vuelve a montar al cambiar el informe. */
   aviso?: string | null;
@@ -110,7 +112,7 @@ export function DetalleSmarthome({ informe, onActualizado, aviso = null }: {
   const [error, setError] = useState<string | null>(null);
   const [actualizando, setActualizando] = useState(false);
   const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(aviso ? { ok: true, texto: aviso } : null);
-  const actualizable = !informeCerrado(informe);
+  const actualizable = enPreparacion(informe);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -166,10 +168,10 @@ export function DetalleSmarthome({ informe, onActualizado, aviso = null }: {
         <p style={{ margin: 0, fontSize: 13, color: "var(--text-2)" }}>
           Corte del <b style={{ color: "var(--text)" }}>{fechaCorta(detalle.corte.desde)}</b> al <b style={{ color: "var(--text)" }}>{fechaCorta(detalle.corte.hasta)}</b>.{" "}
           {actualizable
-            ? <>Las cifras se actualizan cada día con SmartHome hasta el {fechaCorta(ultimoDiaAbierto(informe.periodo))}; después quedan fijas. Última actualización: {fmtFechaHora(detalle.calculado ?? informe.generado_at)} (datos sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>
-            : <>Informe cerrado: las cifras quedaron fijas (datos de SmartHome sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>}
+            ? <>Las cifras se actualizan cada día con SmartHome hasta que Operación apruebe el informe. Última actualización: {fmtFechaHora(detalle.calculado ?? informe.generado_at)} (datos sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>
+            : <>Las cifras quedaron fijas cuando Operación aprobó el informe (datos de SmartHome sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>}
         </p>
-        {actualizable && (
+        {actualizable && puedeActualizar && (
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void actualizar()} disabled={actualizando}>
               {actualizando ? "Actualizando…" : "Actualizar ahora con SmartHome"}

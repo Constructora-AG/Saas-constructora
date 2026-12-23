@@ -1,8 +1,8 @@
 // ════════════════════════════════════════════════════════════════════
 // Informe mensual de cartera generado desde SmartHome, por mes calendario.
 // Lo usa /api/cartera/informes/generar para crear el informe y para actualizarlo
-// cada día con lo que SmartHome corrija, hasta que toca el del mes siguiente (ahí queda fijo).
-// No hay revisión: el informe es definitivo desde que se genera.
+// cada día con lo que SmartHome corrija, hasta que Operación lo aprueba y lo envía a
+// Subgerencia (ahí queda fijo). Si Subgerencia lo devuelve, vuelve a actualizarse.
 //
 // Período: del primero al último día del mes; se genera el día 1 del mes
 // siguiente, después de la sincronización (así entran los pagos del último día).
@@ -36,7 +36,7 @@
 //   responde FAIL_INVALIDUSER), así que lo que pague después solo queda en la
 //   bitácora del CRM: se avisa en el respaldo, sin sumarlo.
 // ════════════════════════════════════════════════════════════════════
-import type { CifraProyecto, EstadoInforme, MoraDestacada, OrigenInforme, ProyectoInforme, SeparacionInforme } from "@/lib/cartera/informes";
+import type { CifraProyecto, MoraDestacada, ProyectoInforme, SeparacionInforme } from "@/lib/cartera/informes";
 import { TIPO_SUBSIDIO, repartirPagos, subsidiosPendientes } from "@/lib/cartera/compute";
 import { cuotaDeAbono, type ClasePago, type PagoMes } from "@/lib/cartera/referenciaSmarthome";
 import { cuentaEnSmarthome, type MotivoRetiro } from "@/lib/smarthome/vigencia";
@@ -59,7 +59,7 @@ export const DIAS_PAGO_RECIENTE = 60;
  * Ventas de Aqua que van a desistir, según cartera (22-dic-2026), aunque SmartHome aún las da por
  * vigentes. Es una lista cerrada por venta (prospect_id) y no por torre: así una venta nueva en esas
  * torres, o en el mismo apartamento, sí cuenta. Quitar cada una cuando SmartHome la marque desistida y
- * estén cerrados los informes anteriores: en esos meses sigue contando como venta existente.
+ * estén aprobados los informes anteriores: en esos meses sigue contando como venta existente.
  */
 export const VENTAS_POR_DESISTIR: ReadonlySet<string> = new Set([
   "65879441-aa92-43a0-b57e-210e30d5a7e3", // torre 3 apto 112
@@ -92,19 +92,6 @@ export function rangoCorte(periodo: string): RangoCorte {
 export function ultimoPeriodoCerrado(hoy: string): string {
   const d = new Date(Date.UTC(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)) - 2, 1));
   return `${iso(d).slice(0, 7)}-01`;
-}
-
-/** Último día en que el informe de `periodo` toma cambios de SmartHome: el del mes siguiente. */
-export function ultimoDiaAbierto(periodo: string): string {
-  return rangoCorte(masDias(rangoCorte(periodo).hasta, 1)).hasta;
-}
-
-/**
- * ¿Las cifras del informe ya quedaron fijas? Solo sigue abierto el generado del último mes terminado. Los
- * digitados a mano y los que se aprobaron cuando había revisión están cerrados.
- */
-export function informeCerrado(i: { origen: OrigenInforme; estado: EstadoInforme; periodo: string }, hoy: string = hoyColombia()): boolean {
-  return i.origen !== "smarthome" || i.estado === "aprobado" || hoy > ultimoDiaAbierto(i.periodo);
 }
 
 /** Fecha de hoy en Colombia (YYYY-MM-DD): los cortes son por día calendario local. */

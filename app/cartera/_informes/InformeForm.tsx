@@ -1,5 +1,5 @@
 "use client";
-// Formulario por secciones para corregir un informe mensual de cartera abierto.
+// Formulario por secciones con que Operación completa el informe mensual de cartera.
 // Mismo orden que el informe de gestión: periodo → cifras por proyecto →
 // separaciones → clientes en mora → análisis → adjunto. En un informe generado
 // desde SmartHome solo se edita Cascada Real (no está en SmartHome) y los textos.
@@ -76,12 +76,13 @@ export function InformeForm({
   onCambio,
   pie,
 }: {
-  /** Informe generado desde SmartHome y todavía abierto. */
+  /** Informe generado desde SmartHome que Operación aún prepara. */
   informe: InformeResumen;
   clientes: ClienteCartera[];
   /** Informes registrados: se compara cada cifra con el informe anterior. */
   historial: Pick<InformeResumen, "id" | "periodo" | "cifras">[];
-  onGuardar: (datos: GuardarInforme) => Promise<string | null>;
+  /** `enviar`: además lo aprueba y lo pasa a Subgerencia. */
+  onGuardar: (datos: GuardarInforme, enviar: boolean) => Promise<string | null>;
   onCancelar: () => void;
   onAbrirAdjunto: () => void;
   onCambio: () => void;
@@ -121,7 +122,7 @@ export function InformeForm({
   const [analisis, setAnalisis] = useState(informe.analisis ?? "");
   const [recomendaciones, setRecomendaciones] = useState(informe.recomendaciones ?? "");
   const [adjunto, setAdjunto] = useState<AdjuntoInforme | null | undefined>(undefined);
-  const [guardando, setGuardando] = useState(false);
+  const [guardando, setGuardando] = useState<"guardar" | "enviar" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [faltan, setFaltan] = useState<string[]>([]);
 
@@ -180,13 +181,14 @@ export function InformeForm({
   const totalSeps = datos.separaciones.filter((x) => esEditable(x.proyecto)).reduce((s, x) => s + x.valor, 0);
   const totalSepsFijas = fijas.separaciones.reduce((s, x) => s + x.valor, 0);
 
-  async function guardar() {
+  async function guardar(enviar: boolean) {
     setError(null);
     setFaltan([]);
     if (datos.errores.length) { setError("Revisa los valores marcados."); setFaltan(datos.errores); return; }
     if (datos.separaciones.some((s) => !s.cliente)) { setError("Cada separación necesita el nombre del cliente."); return; }
     if (datos.mora_destacada.some((m) => !m.cliente)) { setError("Cada cliente en mora necesita el nombre."); return; }
-    setGuardando(true);
+    if (enviar && pendientes.length) { setError(`Faltan las cifras de ${listaNatural(pendientes.map((p) => NOMBRE_PROYECTO[p]))}. Si no tuvo movimiento, marca «Sin movimiento este mes».`); return; }
+    setGuardando(enviar ? "enviar" : "guardar");
     const err = await onGuardar({
       cifras: datos.cifras,
       separaciones: datos.separaciones,
@@ -194,12 +196,12 @@ export function InformeForm({
       analisis,
       recomendaciones,
       ...(adjunto !== undefined ? { adjunto } : {}),
-    });
-    setGuardando(false);
+    }, enviar);
+    setGuardando(null);
     if (err) setError(err);
   }
 
-  const submit = (e: FormEvent) => { e.preventDefault(); void guardar(); };
+  const submit = (e: FormEvent) => { e.preventDefault(); void guardar(false); };
 
   const nombreAdjunto = adjunto === undefined ? informe.adjunto_nombre ?? null : adjunto?.name ?? null;
   const elegirCliente = (i: number, texto: string) => {
@@ -216,6 +218,12 @@ export function InformeForm({
 
   return (
     <form id={`${uid}-form`} onSubmit={submit} style={{ display: "grid", gap: 18 }} noValidate>
+      {informe.estado === "observado" && informe.observaciones && (
+        <div className="info-bar" role="note" style={{ background: "var(--warn-soft)", color: "var(--text)", margin: 0 }}>
+          <IconAlert />
+          <div><b>Subgerencia pidió corregir:</b> <span style={{ whiteSpace: "pre-wrap" }}>{informe.observaciones}</span></div>
+        </div>
+      )}
       {/* 1. Periodo */}
       <section aria-labelledby={`${uid}-s1`} style={{ display: "grid", gap: 8 }}>
         <h3 id={`${uid}-s1`} className="section-title" style={{ margin: 0 }}>1. Mes del informe</h3>
@@ -229,7 +237,7 @@ export function InformeForm({
       <section aria-labelledby={`${uid}-s2`} style={{ display: "grid", gap: 10 }}>
         <h3 id={`${uid}-s2`} className="section-title" style={{ margin: 0 }}>2. Cifras por proyecto</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          Aqua y Lotes vienen de SmartHome y no se editan (están en el resumen calculado). Cascada Real no está en SmartHome: se llena sola con su cuota fija de {COP.format(CUOTA_CASCADA)}; corrígela si este mes pagó otro valor.{" "}
+          Aqua y Lotes vienen de SmartHome y no se editan (están en el resumen calculado). Cascada Real no está en SmartHome: aparece con su cuota fija de {COP.format(CUOTA_CASCADA)}; confírmala o corrígela si este mes pagó otro valor.{" "}
           Escribe los valores en pesos. Si un proyecto no tuvo movimiento en el mes, marca «Sin movimiento».
           {anterior && <> Bajo cada campo aparece el valor de {nombrePeriodo(anterior.periodo)} como referencia.</>}
         </p>
@@ -407,8 +415,9 @@ export function InformeForm({
           </div>
         )}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <button type="button" className="btn btn-ghost" onClick={onCancelar} disabled={guardando}>Cancelar</button>
-          <button type="submit" form={`${uid}-form`} className="btn btn-primary" disabled={guardando}>{guardando ? "Guardando…" : "Guardar cambios"}</button>
+          <button type="button" className="btn btn-ghost" onClick={onCancelar} disabled={guardando !== null}>Cancelar</button>
+          <button type="submit" form={`${uid}-form`} className="btn btn-ghost" disabled={guardando !== null}>{guardando === "guardar" ? "Guardando…" : "Guardar cambios"}</button>
+          <button type="button" className="btn btn-primary" disabled={guardando !== null} onClick={() => void guardar(true)}>{guardando === "enviar" ? "Enviando…" : "Aprobar y enviar a Subgerencia"}</button>
         </div>
       </div>
       ); return pie ? createPortal(acciones, pie) : acciones; })()}

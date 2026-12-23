@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { VENTAS_POR_DESISTIR, fechasDesistimiento, generarInformeSmarthome, informeCerrado, rangoCorte, ultimoDiaAbierto, ultimoPeriodoCerrado, type AbonoGen, type CuotaGen, type EventoPagoGen } from "@/lib/cartera/informeSmarthome";
+import { VENTAS_POR_DESISTIR, fechasDesistimiento, generarInformeSmarthome, rangoCorte, ultimoPeriodoCerrado, type AbonoGen, type CuotaGen, type EventoPagoGen } from "@/lib/cartera/informeSmarthome";
 
 test("el período es el mes calendario completo, del primero al último día", () => {
   assert.deepEqual(rangoCorte("2026-01-01"), { desde: "2026-01-01", hasta: "2026-01-31" });
@@ -287,14 +287,4 @@ test("manda la fecha real del CRM aunque la sincronización detecte tarde el des
   assert.equal(cartera("2026-09-01", "2026-10-22", "2026-12-22T08:21:33Z"), 5_000_000);
   assert.equal(cartera("2026-11-01", "2026-10-22", "2026-12-22T08:21:33Z"), 0);
   assert.equal(cartera("2026-12-01", null, "2027-01-02T08:21:00Z"), 5_000_000); // sin fecha en el CRM: la de detección
-});
-
-test("un informe se actualiza hasta el último día del mes siguiente y ahí se cierra solo", () => {
-  assert.equal(ultimoDiaAbierto("2026-11-01"), "2026-12-31");
-  assert.equal(ultimoDiaAbierto("2027-01-01"), "2027-02-28");
-  const nov = { origen: "smarthome" as const, estado: "enviado" as const, periodo: "2026-11-01" };
-  assert.equal(informeCerrado(nov, "2026-12-31"), false);
-  assert.equal(informeCerrado(nov, "2027-01-01"), true); // ese día se genera el de diciembre
-  assert.equal(informeCerrado({ ...nov, estado: "aprobado" }, "2026-12-23"), true); // aprobado cuando había revisión
-  assert.equal(informeCerrado({ ...nov, origen: "manual" }, "2026-12-23"), true);
 });

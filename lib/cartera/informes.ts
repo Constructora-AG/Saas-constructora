@@ -100,10 +100,25 @@ export interface AdjuntoInforme {
 }
 
 /**
- * Columna del flujo de revisión anterior. Ya no gobierna nada, salvo «aprobado»: esos informes siguen
- * cerrados. Si un informe aún cambia lo dice `informeCerrado` (lib/cartera/informeSmarthome.ts).
+ * borrador → Operación aprueba → enviado → Subgerencia aprueba → aprobado (final)
+ *                                        → Subgerencia devuelve → observado → Operación aprueba → enviado
  */
 export type EstadoInforme = "borrador" | "enviado" | "observado" | "aprobado";
+
+export const ESTADOS_INFORME: Record<EstadoInforme, { label: string; cls: "ok" | "warn" | "high" | "brand"; ayuda: string }> = {
+  borrador: { label: "En preparación", cls: "brand", ayuda: "Operación lo completa; se actualiza cada día con SmartHome" },
+  enviado: { label: "En revisión", cls: "warn", ayuda: "Aprobado por Operación; falta la revisión de Subgerencia" },
+  observado: { label: "Con observaciones", cls: "high", ayuda: "Subgerencia lo devolvió a Operación para corregirlo" },
+  aprobado: { label: "Aprobado", cls: "ok", ayuda: "Revisado por Subgerencia: ya no cambia" },
+};
+
+/**
+ * ¿Operación todavía lo prepara? Solo entonces se edita y toma las cifras de SmartHome: al aprobarlo quedan
+ * fijas, para que Subgerencia revise y descargue lo mismo que se aprobó. Los digitados a mano no cambian.
+ */
+export function enPreparacion(i: { origen: OrigenInforme; estado: EstadoInforme }): boolean {
+  return i.origen === "smarthome" && (i.estado === "borrador" || i.estado === "observado");
+}
 
 export type AccionInforme = "generado" | "actualizado" | "creado" | "guardado" | "enviado" | "aprobado" | "devuelto" | "reabierto";
 
@@ -112,8 +127,8 @@ export const ACCION_LABEL: Record<AccionInforme, string> = {
   actualizado: "Actualizó las cifras desde SmartHome",
   creado: "Creó el informe",
   guardado: "Guardó cambios",
-  enviado: "Envió a revisión",
-  aprobado: "Aprobó el informe",
+  enviado: "Aprobó y envió a Subgerencia",
+  aprobado: "Aprobó la revisión",
   devuelto: "Devolvió con observaciones",
   reabierto: "Reabrió el informe",
 };
@@ -226,7 +241,7 @@ export function calcularResumen(cifras: CifraProyecto[], separaciones: Separacio
   };
 }
 
-/** Qué le falta al informe para estar completo (vacío = completo). */
+/** Qué le falta al informe para enviarlo a Subgerencia (vacío = completo). */
 export function faltantesDelInforme(i: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; origen?: OrigenInforme }): string[] {
   const faltan: string[] = [];
   for (const p of proyectosDe(i.origen)) {
@@ -423,6 +438,27 @@ export function limpiarMoraDestacada(v: unknown): MoraDestacada[] {
       valor: monto(m.valor, `Cliente en mora ${i + 1}`),
     };
   });
+}
+
+// ── Avisos de pendientes ────────────────────────────────────────────
+
+/** Evento de ventana que se emite al generar, enviar o revisar un informe (refresca el contador del menú). */
+export const EVENTO_INFORMES = "ag:informes-cartera-cambiaron";
+
+export interface PendientesInformes {
+  /** Los que esperan la revisión de Subgerencia (vacío para quien no revisa). */
+  porRevisar: number;
+  /** Los que Operación debe completar y aprobar (vacío para quien no los prepara). */
+  porEnviar: number;
+}
+
+/** Contador del menú: lo que le toca a cada quien. */
+export function pendientesDeUsuario(p: PendientesInformes): { n: number; texto: string } {
+  const partes = [
+    p.porEnviar && `${p.porEnviar} ${p.porEnviar === 1 ? "informe" : "informes"} de cartera por aprobar y enviar`,
+    p.porRevisar && `${p.porRevisar} ${p.porRevisar === 1 ? "informe" : "informes"} de cartera por revisar`,
+  ].filter(Boolean);
+  return { n: p.porEnviar + p.porRevisar, texto: partes.join("; ") };
 }
 
 // ── Cuadro anual (equivalente al «Cuadro control de recaudo y mora») ─

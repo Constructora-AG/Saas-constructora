@@ -12,7 +12,9 @@ import {
   informeAnterior,
   construirCuadroAnual,
   variacionAtipica,
+  enPreparacion,
   faltantesDelInforme,
+  pendientesDeUsuario,
   limpiarCifras,
   limpiarMoraDestacada,
   limpiarSeparaciones,
@@ -21,7 +23,7 @@ import {
   type CifraProyecto,
   type SeparacionInforme,
 } from "@/lib/cartera/informes";
-import { moduloDeRuta, puedeVer, rutaInicial } from "@/lib/auth/modulos";
+import { preparaInformes, revisaInformes, moduloDeRuta, puedeVer, rutaInicial } from "@/lib/auth/modulos";
 
 // Cifras del «Informe de Gestión de Cartera — Octubre 2026».
 const OCTUBRE: CifraProyecto[] = [
@@ -254,4 +256,23 @@ test("Cascada Real se llena con su cuota fija y baja la cartera del mes anterior
   assert.deepEqual([con(0).recaudo_programado, con(0).cartera_total], [0, 0]);
   assert.equal(con(1_000_000, 450_000).mora, 450_000); // una mora anotada sigue hasta que se corrija
   assert.equal(cascadaDelMes(OCTUBRE.slice(1)), null);
+});
+
+test("un informe solo cambia mientras Operación lo prepara", () => {
+  const editable = (estado: "borrador" | "enviado" | "observado" | "aprobado", origen: "smarthome" | "manual" = "smarthome") => enPreparacion({ estado, origen });
+  assert.deepEqual([editable("borrador"), editable("observado"), editable("enviado"), editable("aprobado")], [true, true, false, false]);
+  assert.equal(editable("borrador", "manual"), false);
+});
+
+test("prepara solo el rol Operación; revisa Subgerencia (permiso) o el super admin", () => {
+  const u = (rol: "superadmin" | "operacion" | "comercial" | "finanzas", ...modulos: string[]) => ({ rol, modulos });
+  assert.deepEqual([u("operacion"), u("superadmin"), u("finanzas", "cartera", "cartera_revision")].map(preparaInformes), [true, false, false]);
+  assert.deepEqual([u("operacion"), u("superadmin"), u("finanzas", "cartera", "cartera_revision"), u("finanzas", "cartera")].map(revisaInformes), [false, true, true, false]);
+  assert.equal(preparaInformes(null) || revisaInformes(null), false);
+});
+
+test("el contador del menú dice qué le toca a cada quien", () => {
+  assert.deepEqual(pendientesDeUsuario({ porEnviar: 0, porRevisar: 0 }), { n: 0, texto: "" });
+  assert.deepEqual(pendientesDeUsuario({ porEnviar: 1, porRevisar: 0 }), { n: 1, texto: "1 informe de cartera por aprobar y enviar" });
+  assert.deepEqual(pendientesDeUsuario({ porEnviar: 0, porRevisar: 2 }), { n: 2, texto: "2 informes de cartera por revisar" });
 });

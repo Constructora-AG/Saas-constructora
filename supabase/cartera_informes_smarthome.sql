@@ -2,10 +2,10 @@
 --  Cartera — informes mensuales generados desde SmartHome (mes calendario)
 --  Desde nov 2026 el informe se genera automáticamente con los datos de SmartHome
 --  (/api/cartera/informes/generar, regla en lib/cartera/informeSmarthome.ts).
---  No pasa por revisión: sale completo, con la cuota fija de Cascada Real (no está en
---  SmartHome), y se actualiza cada día con SmartHome hasta que toca el del mes siguiente.
+--  Sale «borrador», con la cuota fija de Cascada Real (no está en SmartHome) propuesta, y se
+--  actualiza cada día hasta que Operación lo aprueba y lo envía a Subgerencia («enviado»). Subgerencia
+--  lo aprueba («aprobado») o lo devuelve («observado»; vuelve a actualizarse). La API valida quién hace qué.
 --  Nadie edita a mano lo de SmartHome: la API solo acepta cambios en Cascada y los textos.
---  «estado» es del flujo de revisión anterior; solo se respeta «aprobado» (cerrado).
 --  Los informes anteriores siguen como «manual» (Aqua en dos etapas).
 --
 --  Ejecutar en Supabase > SQL Editor ANTES de desplegar el código que lo usa:

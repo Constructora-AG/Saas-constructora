@@ -1,16 +1,18 @@
 "use client";
 // ════════════════════════════════════════════════════════════════════
 // Informe mensual de cartera dentro de la página /cartera.
-// Hay un solo informe por mes y no pasa por revisión: se genera completo desde
-// SmartHome el primer día del mes siguiente (aquí se puede pedir si aún no
-// aparece) y se actualiza solo hasta que toca el siguiente. Una franja muestra
-// el último; el informe, su edición y el historial se abren en el panel lateral.
+// Hay un solo informe por mes. Se genera desde SmartHome el primer día del mes
+// siguiente (u Operación lo pide aquí), Operación completa Cascada Real, lo aprueba y
+// lo envía; Subgerencia lo aprueba o lo devuelve, y lo descarga en PDF. Una franja
+// muestra el último; el informe, su edición y el historial se abren en el panel lateral.
 // ════════════════════════════════════════════════════════════════════
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ConfirmarEliminacion } from "@/app/components/ConfirmarEliminacion";
 import {
+  EVENTO_INFORMES,
   TEXTO_LIMITE_ADJUNTO,
   calcularResumen,
+  enPreparacion,
   informeAnterior,
   nombrePeriodo,
   type AdjuntoInforme,
@@ -19,7 +21,7 @@ import {
 import { IconAlert, IconChart, IconDownload } from "../../icons";
 import { COP, Cumplimiento, EstadoBadge, abrirAdjunto, fmtFechaHora, pct } from "./comun";
 import { InformeForm, type ClienteCartera, type GuardarInforme } from "./InformeForm";
-import { InformeDetalle } from "./InformeDetalle";
+import { InformeDetalle, type AccionFlujo } from "./InformeDetalle";
 import { CuadroAnual } from "./CuadroAnual";
 import { EstadoComparacion, fechaCorta } from "./ReferenciaSmarthome";
 import type { InformeParaPdf } from "@/lib/cartera/informePdf";
@@ -79,7 +81,7 @@ function DescargarPdf({ informe, anterior }: { informe: InformeResumen; anterior
   );
 }
 
-export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteCartera[]; puedeComparar: boolean }) {
+export function InformeMensual({ clientes, puedePreparar, puedeRevisar }: { clientes: ClienteCartera[]; puedePreparar: boolean; puedeRevisar: boolean }) {
   const [informes, setInformes] = useState<InformeResumen[]>([]);
   const [cargando, setCargando] = useState(true);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
@@ -133,25 +135,40 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
     return () => window.removeEventListener("keydown", onKey);
   }, [panel, cerrar, confirmarDescartar]);
 
-  const reemplazar = (inf: InformeResumen) =>
+  const reemplazar = (inf: InformeResumen) => {
     setInformes((arr) => [inf, ...arr.filter((x) => x.id !== inf.id)].sort((a, b) => b.periodo.localeCompare(a.periodo)));
+    window.dispatchEvent(new Event(EVENTO_INFORMES)); // contador del menú
+  };
 
   // ── Acciones ──
-  async function guardar(datos: GuardarInforme): Promise<string | null> {
-    if (panel?.modo !== "editar") return null;
+  async function guardar(datos: GuardarInforme, enviar: boolean): Promise<string | null> {
+    if (panel?.modo !== "editar" || !actual) return null;
     try {
-      const inf = (await api<{ informe: InformeResumen }>("/api/cartera/informes", { method: "PATCH", body: JSON.stringify({ id: panel.id, ...datos }) })).informe;
+      const inf = (await api<{ informe: InformeResumen }>("/api/cartera/informes", { method: "PATCH", body: JSON.stringify({ id: actual.id, accion: enviar ? "enviar" : "guardar", visto: actual.updated_at, ...datos }) })).informe;
       reemplazar(inf);
       setSucio(false);
       setPanel({ modo: "ver", id: inf.id });
-      setMsg(`Informe de ${nombrePeriodo(inf.periodo)} guardado.`);
+      setMsg(`Informe de ${nombrePeriodo(inf.periodo)} ${enviar ? "aprobado y enviado a Subgerencia" : "guardado"}.`);
       return null;
     } catch (e) {
       return e instanceof Error ? e.message : "No se pudo guardar";
     }
   }
 
-  /** Genera desde SmartHome el informe del período cerrado y lo abre. */
+  /** Pasa el informe abierto al siguiente estado (enviar, aprobar o devolver). */
+  async function moverFlujo(inf: InformeResumen, accion: AccionFlujo, nota: string): Promise<string | null> {
+    try {
+      const r = await api<{ informe: InformeResumen }>("/api/cartera/informes", { method: "PATCH", body: JSON.stringify({ id: inf.id, accion, nota, visto: inf.updated_at }) });
+      reemplazar(r.informe);
+      const hecho = { enviar: "aprobado y enviado a Subgerencia", aprobar: "aprobado", devolver: "devuelto a Operación" }[accion];
+      setMsg(`Informe de ${nombrePeriodo(inf.periodo)} ${hecho}.`);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "No se pudo guardar";
+    }
+  }
+
+  /** Genera desde SmartHome el informe del período cerrado y abre el formulario para completar Cascada Real. */
   async function generarDesdeSmarthome(p: string) {
     setGenerando(true);
     setMsg(null);
@@ -160,8 +177,8 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
       const r = await api<{ informe: InformeResumen }>("/api/cartera/informes/generar", { method: "POST", body: JSON.stringify({ periodo: p.slice(0, 7) }) });
       reemplazar(r.informe);
       // Si mientras tanto se empezó a editar otro informe, no se cierra: se perdería lo escrito.
-      if (!sinGuardar.current) setPanel({ modo: "ver", id: r.informe.id });
-      setMsg(`Informe de ${nombrePeriodo(p)} generado desde SmartHome.`);
+      if (!sinGuardar.current) setPanel({ modo: "editar", id: r.informe.id });
+      setMsg(`Informe de ${nombrePeriodo(p)} generado desde SmartHome. Completa Cascada Real y apruébalo.`);
     } catch (e) {
       setErrorGen(e instanceof Error ? e.message : "No se pudo generar el informe");
     } finally {
@@ -193,7 +210,7 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
   // ¿Falta el informe del mes cerrado? (se avisa; normalmente lo genera la tarea diaria).
   const faltaDelMes = !cargando && !errorCarga && !informes.some((i) => i.periodo === periodo);
   // Resultado frente a Smarthome (solo con el permiso) del último informe, que es el que se ve en la franja.
-  const visiblesSh = puedeComparar && ultimo ? [ultimo] : [];
+  const visiblesSh = puedeRevisar && ultimo ? [ultimo] : [];
   const claveSh = [...new Set(visiblesSh.map((i) => `${i.periodo}|${i.updated_at}`))].sort().join(",");
   const [sh, setSh] = useState<{ clave: string; difs: Map<string, number | null>; error: string | null } | null>(null);
   useEffect(() => {
@@ -212,7 +229,7 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
   }, [claveSh]);
   /** Etiqueta «coincide / diferencia con Smarthome» de un informe (nada si no aplica o aún carga). */
   const resultadoSh = (i: InformeResumen) => {
-    if (!puedeComparar || !sh || sh.clave !== claveSh) return null;
+    if (!puedeRevisar || !sh || sh.clave !== claveSh) return null;
     if (sh.error) return <span className="muted" style={{ fontSize: 12 }} title={sh.error}>Smarthome no disponible</span>;
     const d = sh.difs.get(i.periodo);
     return d === undefined || d === null ? null : <EstadoComparacion diferencia={d} />;
@@ -226,16 +243,19 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
     detalle = <span style={{ color: "var(--high)" }}>{errorCarga}</span>;
     accion = { texto: "Reintentar", onClick: () => void cargar() };
   } else if (!ultimo) {
-    detalle = <>Aún no hay informes. El de {nombrePeriodo(periodo)} se genera desde SmartHome; usa «Generar desde SmartHome» si aún no aparece.</>;
+    detalle = <>Aún no hay informes. El de {nombrePeriodo(periodo)} se genera desde SmartHome; {puedePreparar ? "usa «Generar desde SmartHome» si aún no aparece." : "Operación puede pedirlo si aún no aparece."}</>;
   } else {
     detalle = <>Recaudo {COP.format(subUltimo!.real)} · mora {COP.format(subUltimo!.mora)} · cartera total {COP.format(subUltimo!.carteraTotal)}</>;
-    accion = { texto: "Ver informe", onClick: () => abrir(ultimo) };
+    // A Operación se le abre directo donde debe completar Cascada Real y aprobarlo.
+    accion = puedePreparar && enPreparacion(ultimo)
+      ? { texto: "Completar informe", onClick: () => ir({ modo: "editar", id: ultimo.id }) }
+      : { texto: puedeRevisar && ultimo.estado === "enviado" ? "Revisar informe" : "Ver informe", onClick: () => abrir(ultimo) };
   }
 
   const tituloPanel =
     panel?.modo === "historial" ? "Informes mensuales de cartera"
       : panel?.modo === "cuadro" ? "Cuadro anual de recaudo y mora"
-        : panel?.modo === "editar" && actual ? `Editar informe · ${nombrePeriodo(actual.periodo)}`
+        : panel?.modo === "editar" && actual ? `Completar informe · ${nombrePeriodo(actual.periodo)}`
           : actual ? `Informe de cartera · ${nombrePeriodo(actual.periodo)}` : "";
 
   return (
@@ -251,7 +271,7 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => ir({ modo: "historial" })} disabled={cargando && informes.length === 0}>
               Historial de informes ({informes.length})
             </button>
-            {faltaDelMes && (
+            {faltaDelMes && puedePreparar && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => void generarDesdeSmarthome(periodo)} disabled={generando}
                 aria-label={`Generar desde SmartHome el informe de ${nombrePeriodo(periodo)}`}>
                 {generando ? "Generando…" : "Generar desde SmartHome"}
@@ -286,7 +306,7 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
         {faltaDelMes && ultimo && (
           <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, color: "var(--text-2)" }}>
             <IconAlert width={15} height={15} style={{ color: "var(--warn)", flex: "none" }} aria-hidden="true" />
-            <span>El informe de <b>{nombrePeriodo(periodo)}</b> (del {fechaCorta(corte.desde)} al {fechaCorta(corte.hasta)}) se genera solo el primer día del mes siguiente, cuando SmartHome termina de sincronizarse. Si aún no aparece, usa «Generar desde SmartHome».</span>
+            <span>El informe de <b>{nombrePeriodo(periodo)}</b> (del {fechaCorta(corte.desde)} al {fechaCorta(corte.hasta)}) se genera solo el primer día del mes siguiente, cuando SmartHome termina de sincronizarse. {puedePreparar ? "Si aún no aparece, usa «Generar desde SmartHome»." : "Si aún no aparece, Operación puede generarlo."}</span>
           </div>
         )}
         <div aria-live="polite">
@@ -318,12 +338,13 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
                   )}
                 </div>
               </div>
-              {panel.modo === "ver" && actual && <DescargarPdf key={actual.id} informe={actual} anterior={informeAnterior(informes, actual.periodo)} />}
+              {/* Solo Subgerencia, y cuando Operación ya lo aprobó: antes las cifras aún cambian. */}
+              {panel.modo === "ver" && actual && puedeRevisar && !enPreparacion(actual) && <DescargarPdf key={actual.id} informe={actual} anterior={informeAnterior(informes, actual.periodo)} />}
               <button type="button" className="drawer-close" onClick={cerrar} aria-label="Cerrar panel" title="Cerrar (Esc)">×</button>
             </div>
             <div className="drawer-body">
               {panel.modo === "cuadro" ? (
-                <CuadroAnual informes={informes} onAbrir={abrir} puedeComparar={puedeComparar} />
+                <CuadroAnual informes={informes} onAbrir={abrir} puedeComparar={puedeRevisar} />
               ) : panel.modo === "historial" ? (
                 <Historial informes={informes} onAbrir={abrir} />
               ) : panel.modo === "ver" && actual ? (
@@ -331,7 +352,9 @@ export function InformeMensual({ clientes, puedeComparar }: { clientes: ClienteC
                   key={actual.id + actual.updated_at}
                   informe={actual}
                   anterior={informeAnterior(informes, actual.periodo)}
-                  puedeComparar={puedeComparar}
+                  puedePreparar={puedePreparar}
+                  puedeRevisar={puedeRevisar}
+                  onFlujo={(accion, nota) => moverFlujo(actual, accion, nota)}
                   onEditar={() => ir({ modo: "editar", id: actual.id })}
                   onAbrirAdjunto={() => void verAdjunto(actual.id)}
                   onActualizado={(inf, texto) => { setAvisoSh({ id: inf.id, texto }); reemplazar(inf); }}
