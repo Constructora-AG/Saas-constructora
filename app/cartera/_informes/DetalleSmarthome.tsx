@@ -5,8 +5,8 @@
 // Muestra las ventas con mora vieja que siguen pagando y, por proyecto, los pagos del período y el crédito (tipo 5), que no suma en la cartera.
 // ════════════════════════════════════════════════════════════════════
 import { useCallback, useEffect, useState } from "react";
-import { ESTADOS_ACTUALIZABLES, NOMBRE_PROYECTO, type InformeResumen } from "@/lib/cartera/informes";
-import { DIAS_MORA_POR_REVISAR, DIAS_PAGO_RECIENTE, type DetalleSmarthome as Detalle } from "@/lib/cartera/informeSmarthome";
+import { NOMBRE_PROYECTO, type InformeResumen } from "@/lib/cartera/informes";
+import { DIAS_MORA_POR_REVISAR, DIAS_PAGO_RECIENTE, informeCerrado, ultimoDiaAbierto, type DetalleSmarthome as Detalle } from "@/lib/cartera/informeSmarthome";
 import { COP, fmtFechaHora } from "./comun";
 import { PagosDelMes, fechaCorta } from "./ReferenciaSmarthome";
 
@@ -110,7 +110,7 @@ export function DetalleSmarthome({ informe, onActualizado, aviso = null }: {
   const [error, setError] = useState<string | null>(null);
   const [actualizando, setActualizando] = useState(false);
   const [resultado, setResultado] = useState<{ ok: boolean; texto: string } | null>(aviso ? { ok: true, texto: aviso } : null);
-  const actualizable = ESTADOS_ACTUALIZABLES.includes(informe.estado);
+  const actualizable = !informeCerrado(informe);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -166,8 +166,8 @@ export function DetalleSmarthome({ informe, onActualizado, aviso = null }: {
         <p style={{ margin: 0, fontSize: 13, color: "var(--text-2)" }}>
           Corte del <b style={{ color: "var(--text)" }}>{fechaCorta(detalle.corte.desde)}</b> al <b style={{ color: "var(--text)" }}>{fechaCorta(detalle.corte.hasta)}</b>.{" "}
           {actualizable
-            ? <>Las cifras se actualizan cada día con SmartHome hasta que el informe se apruebe. Última actualización: {fmtFechaHora(detalle.calculado ?? informe.generado_at)} (datos sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>
-            : <>Informe aprobado: las cifras quedaron fijas (datos de SmartHome sincronizados el {fmtFechaHora(detalle.sincronizado)}). Para actualizarlas, quien revisa debe reabrirlo.</>}
+            ? <>Las cifras se actualizan cada día con SmartHome hasta el {fechaCorta(ultimoDiaAbierto(informe.periodo))}; después quedan fijas. Última actualización: {fmtFechaHora(detalle.calculado ?? informe.generado_at)} (datos sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>
+            : <>Informe cerrado: las cifras quedaron fijas (datos de SmartHome sincronizados el {fmtFechaHora(detalle.sincronizado)}).</>}
         </p>
         {actualizable && (
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>

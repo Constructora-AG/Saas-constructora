@@ -1,6 +1,7 @@
 "use client";
-// Piezas compartidas por la lista, el formulario y la revisión de informes de cartera.
-import { ESTADOS_INFORME, type AdjuntoInforme, type EstadoInforme, type ProyectoInforme, type ResumenInforme } from "@/lib/cartera/informes";
+// Piezas compartidas por la lista, el formulario y la vista de informes de cartera.
+import { informeCerrado } from "@/lib/cartera/informeSmarthome";
+import { type AdjuntoInforme, type InformeResumen, type ProyectoInforme, type ResumenInforme } from "@/lib/cartera/informes";
 
 export const COP = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
 const PCT = new Intl.NumberFormat("es-CO", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -15,18 +16,11 @@ export function fmtFechaHora(iso: string | null | undefined): string {
   return new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-export function EstadoBadge({ estado }: { estado: EstadoInforme }) {
-  const e = ESTADOS_INFORME[estado] ?? { label: estado, cls: "warn", ayuda: "" };
-  const icono = estado === "aprobado" ? "✓" : estado === "observado" ? "!" : estado === "enviado" ? "●" : "✎";
-  return (
-    <span
-      className={`badge ${e.cls === "brand" ? "" : e.cls}`}
-      style={e.cls === "brand" ? { background: "var(--brand-soft)", color: "var(--brand)" } : undefined}
-      title={e.ayuda}
-    >
-      <span aria-hidden="true">{icono}</span> {e.label}
-    </span>
-  );
+/** «Abierto» mientras se actualiza con SmartHome; «Cerrado» cuando sus cifras ya son fijas. */
+export function EstadoBadge({ informe }: { informe: Pick<InformeResumen, "origen" | "estado" | "periodo"> }) {
+  return informeCerrado(informe)
+    ? <span className="badge ok" title="Sus cifras ya no cambian"><span aria-hidden="true">✓</span> Cerrado</span>
+    : <span className="badge" style={{ background: "var(--brand-soft)", color: "var(--brand)" }} title="Se actualiza cada día con SmartHome"><span aria-hidden="true">↻</span> Abierto</span>;
 }
 
 /** Cumplimiento con etiqueta de texto (no solo color). */

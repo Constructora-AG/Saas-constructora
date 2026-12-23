@@ -1,6 +1,6 @@
 "use client";
 // ════════════════════════════════════════════════════════════════════
-// Referencia Smarthome en la revisión de un informe (solo quien revisa).
+// Referencia Smarthome en un informe digitado a mano (solo con el permiso).
 // Tarjeta de estado: ¿coincide el recaudo real de Lotes con Smarthome?,
 // posible causa si no coincide, composición del recaudo (cuotas del mes,
 // anticipos, mora recuperada), lista opcional de los pagos del mes y separaciones

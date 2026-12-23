@@ -4,8 +4,8 @@ import { syncAutorizado } from "@/lib/sync/auth";
 import { exigirModulo, esRespuestaAutorizacion } from "@/lib/auth/servidor";
 import {
   COLUMNAS_LISTA,
-  ESTADOS_ACTUALIZABLES,
   aplicarSmarthome,
+  cascadaDelMes,
   nombrePeriodo,
   periodoDesdeMes,
   type CifraProyecto,
@@ -19,6 +19,7 @@ import {
   fechasDesistimiento,
   generarInformeSmarthome,
   hoyColombia,
+  informeCerrado,
   rangoCorte,
   ultimoPeriodoCerrado,
   type AbonoGen,
@@ -36,11 +37,12 @@ export const maxDuration = 60;
 //        1. genera el del último período cerrado si aún no existe (desde
 //           PRIMER_PERIODO_AUTOMATICO); si SmartHome aún no se sincronizó tras el
 //           cierre del mes, espera al día siguiente (así entran los pagos del último día);
-//        2. actualiza con SmartHome los informes generados que no estén aprobados.
+//        2. actualiza con SmartHome el informe del último mes terminado, que sigue abierto.
 //   POST { periodo: "YYYY-MM" } (módulo «cartera»): genera un período cerrado sin informe.
 //   POST { id, accion: "actualizar" } (módulo «cartera»): actualiza ya ese informe.
-// Las cifras de SmartHome se actualizan hasta que el informe se aprueba; lo de
-// Cascada Real y los textos de cartera no se tocan (lib/cartera/informes.ts).
+// No hay revisión: el informe sale completo, con la cuota fija de Cascada Real. Sus cifras se
+// actualizan hasta que toca el del mes siguiente (`informeCerrado`); lo que cartera corrija de
+// Cascada Real y los textos no se tocan (lib/cartera/informes.ts).
 // ════════════════════════════════════════════════════════════════════
 
 const PAGINA = 1000;
@@ -103,14 +105,19 @@ async function generar(supa: Supa, periodo: string, por: Por, cargar: () => Prom
   if (!sincronizadoTrasCorte(datos, corte.hasta)) {
     return { status: 503, body: { error: "SmartHome aún no se sincroniza después del corte; el informe se genera cuando termine la sincronización." } };
   }
+  // Mes anterior: el día previo al inicio de este período.
+  const mesAnterior = `${new Date(Date.parse(corte.desde) - 86_400_000).toISOString().slice(0, 7)}-01`;
+  const { data: previo, error: e3 } = await supa.from("cartera_informes").select("cifras").eq("periodo", mesAnterior).maybeSingle();
+  if (e3) throw new Error(e3.message);
+  const cascada = cascadaDelMes((previo?.cifras ?? []) as CifraProyecto[]);
   const inf = generarInformeSmarthome(periodo, datos.cuotas, datos.abonos, datos.ventas, datos.sincronizado, datos.eventos);
   const ahora = new Date().toISOString();
   const historial: EventoHistorial[] = [{ accion: "generado", por: por.nombre, por_id: por.id, at: ahora, nota: `Corte del ${corte.desde} al ${corte.hasta}` }];
   const { data, error: e2 } = await supa
     .from("cartera_informes")
     .insert({
-      periodo, estado: "borrador", origen: "smarthome", corte_desde: corte.desde, corte_hasta: corte.hasta, generado_at: ahora,
-      cifras: inf.cifras, separaciones: inf.separaciones, mora_destacada: inf.mora_destacada, detalle: { ...inf.detalle, calculado: ahora },
+      periodo, origen: "smarthome", corte_desde: corte.desde, corte_hasta: corte.hasta, generado_at: ahora,
+      cifras: cascada ? [...inf.cifras, cascada] : inf.cifras, separaciones: inf.separaciones, mora_destacada: inf.mora_destacada, detalle: { ...inf.detalle, calculado: ahora },
       historial, creado_por: por.nombre, creado_por_id: por.id,
     })
     .select(COLUMNAS_LISTA)
@@ -122,11 +129,11 @@ async function generar(supa: Supa, periodo: string, por: Por, cargar: () => Prom
   return { status: 200, body: { ok: true, generado: true, informe: data } };
 }
 
-/** Recalcula un informe generado con lo que hay hoy en SmartHome (no si ya está aprobado). */
+/** Recalcula un informe generado con lo que hay hoy en SmartHome (no si ya está cerrado). */
 async function actualizar(supa: Supa, actual: InformeGuardado, por: Por, datos: DatosSmarthome): Promise<Resultado> {
   if (actual.origen !== "smarthome") return { status: 409, body: { error: "Solo se actualizan los informes generados desde SmartHome." } };
-  if (!ESTADOS_ACTUALIZABLES.includes(actual.estado)) {
-    return { status: 409, body: { error: "El informe está aprobado: sus cifras quedaron fijas. Para actualizarlo, quien revisa debe reabrirlo." } };
+  if (informeCerrado({ ...actual, origen: "smarthome" })) {
+    return { status: 409, body: { error: `El informe de ${nombrePeriodo(actual.periodo)} está cerrado: sus cifras ya no cambian.` } };
   }
   const inf = generarInformeSmarthome(actual.periodo, datos.cuotas, datos.abonos, datos.ventas, datos.sincronizado, datos.eventos);
   const r = aplicarSmarthome(actual, inf);
@@ -138,8 +145,8 @@ async function actualizar(supa: Supa, actual: InformeGuardado, por: Por, datos: 
   };
   // Solo se anota en el historial si algo cambió: el cron recalcula todos los días.
   if (r.cambio) patch.historial = [...(actual.historial ?? []), { accion: "actualizado", por: por.nombre, por_id: por.id, at: ahora, nota: null }];
-  // Si lo aprobaron o alguien guardó algo mientras tanto (Cascada Real, textos), no se pisa.
-  const { data, error } = await supa.from("cartera_informes").update(patch).eq("id", actual.id).eq("updated_at", actual.updated_at).in("estado", ESTADOS_ACTUALIZABLES).select(COLUMNAS_LISTA).maybeSingle();
+  // Si alguien guardó algo mientras tanto (Cascada Real, textos), no se pisa.
+  const { data, error } = await supa.from("cartera_informes").update(patch).eq("id", actual.id).eq("updated_at", actual.updated_at).select(COLUMNAS_LISTA).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return { status: 409, body: { error: "Alguien cambió el informe mientras se actualizaba. Recarga la página y vuelve a intentarlo." } };
   return { status: 200, body: { ok: true, actualizado: true, cambio: r.cambio, informe: data } };
@@ -163,11 +170,12 @@ export async function GET(req: NextRequest) {
       generacion = r.status === 200 ? "generado" : r.body.error;
     }
 
-    // 2. Los informes generados que siguen abiertos, con lo que SmartHome haya corregido.
-    const { data: abiertos, error } = await supa.from("cartera_informes").select(COLUMNAS_ACTUALIZAR).eq("origen", "smarthome").in("estado", ESTADOS_ACTUALIZABLES);
+    // 2. El informe que sigue abierto (el del último mes terminado), con lo que SmartHome haya corregido.
+    const { data: abiertos, error } = await supa.from("cartera_informes").select(COLUMNAS_ACTUALIZAR).eq("origen", "smarthome").eq("periodo", periodo);
     if (error) throw new Error(error.message);
     let actualizados = 0, conCambios = 0;
     for (const inf of (abiertos ?? []) as InformeGuardado[]) {
+      if (informeCerrado({ ...inf, origen: "smarthome" })) continue;
       const r = await actualizar(supa, inf, auto, await cargar());
       if (r.status === 200) { actualizados++; if (r.body.cambio) conCambios++; }
     }

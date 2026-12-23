@@ -28,7 +28,7 @@ export type ProyectoInforme = (typeof PROYECTOS_INFORME)[number]["id"];
 /** «manual»: lo digita cartera. «smarthome»: lo genera la app al corte del mes. */
 export type OrigenInforme = "manual" | "smarthome";
 
-/** Cascada Real no está en SmartHome: en un informe generado se sigue digitando. */
+/** Cascada Real no está en SmartHome: se llena con su cuota fija (`cascadaDelMes`) y se puede corregir a mano. */
 export const PROYECTO_MANUAL: ProyectoInforme = "cascada_real_e1";
 /** Proyectos que se calculan desde SmartHome en un informe generado. */
 export const PROYECTOS_SMARTHOME: ProyectoInforme[] = ["aqua", "lotes_manantial"];
@@ -61,7 +61,7 @@ export interface CifraProyecto {
   /**
    * Explicación de un cambio grande de la cartera total frente al informe
    * anterior. Ya no se pide en el formulario; se conserva la de informes
-   * anteriores (p. ej. la carga histórica) y se muestra en la revisión.
+   * anteriores (p. ej. la carga histórica) y se muestra al ver el informe.
    */
   justificacion_cartera?: string | null;
 }
@@ -99,18 +99,11 @@ export interface AdjuntoInforme {
   dataUrl: string;
 }
 
+/**
+ * Columna del flujo de revisión anterior. Ya no gobierna nada, salvo «aprobado»: esos informes siguen
+ * cerrados. Si un informe aún cambia lo dice `informeCerrado` (lib/cartera/informeSmarthome.ts).
+ */
 export type EstadoInforme = "borrador" | "enviado" | "observado" | "aprobado";
-
-export const ESTADOS_INFORME: Record<EstadoInforme, { label: string; cls: "ok" | "warn" | "mid" | "high" | "brand"; ayuda: string }> = {
-  borrador: { label: "Borrador", cls: "brand", ayuda: "En edición por el equipo de cartera" },
-  enviado: { label: "Por revisar", cls: "warn", ayuda: "Enviado, pendiente de revisión" },
-  observado: { label: "Con observaciones", cls: "high", ayuda: "Devuelto para corregir" },
-  aprobado: { label: "Aprobado", cls: "ok", ayuda: "Revisado y cerrado" },
-};
-
-export function esEstadoInforme(v: unknown): v is EstadoInforme {
-  return typeof v === "string" && v in ESTADOS_INFORME;
-}
 
 export type AccionInforme = "generado" | "actualizado" | "creado" | "guardado" | "enviado" | "aprobado" | "devuelto" | "reabierto";
 
@@ -233,8 +226,8 @@ export function calcularResumen(cifras: CifraProyecto[], separaciones: Separacio
   };
 }
 
-/** Qué falta para poder enviar a revisión (vacío = completo). */
-export function faltantesParaEnviar(i: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; analisis: string | null; origen?: OrigenInforme }): string[] {
+/** Qué le falta al informe para estar completo (vacío = completo). */
+export function faltantesDelInforme(i: { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; origen?: OrigenInforme }): string[] {
   const faltan: string[] = [];
   for (const p of proyectosDe(i.origen)) {
     if (!i.cifras.some((c) => c.proyecto === p.id)) faltan.push(`Cifras de ${p.nombre}`);
@@ -248,8 +241,19 @@ export function faltantesParaEnviar(i: { cifras: CifraProyecto[]; separaciones: 
 
 // ── Informes generados desde SmartHome ──────────────────────────────
 
-/** Un informe generado sigue tomando las cifras de SmartHome hasta que se aprueba. */
-export const ESTADOS_ACTUALIZABLES: EstadoInforme[] = ["borrador", "observado", "enviado"];
+/** Cascada Real no está en SmartHome, pero paga lo mismo cada mes (acordado en dic 2026). */
+export const CUOTA_CASCADA = 450_000;
+
+/**
+ * Cascada Real del mes siguiente a `anterior`: su cuota fija, que baja la cartera. Un mes distinto se corrige
+ * a mano en el informe. Null si el mes anterior no tiene Cascada: no hay saldo del que partir.
+ */
+export function cascadaDelMes(anterior: CifraProyecto[]): CifraProyecto | null {
+  const c = anterior.find((x) => x.proyecto === PROYECTO_MANUAL);
+  if (!c) return null;
+  const pago = Math.min(CUOTA_CASCADA, c.cartera_total);
+  return { proyecto: PROYECTO_MANUAL, recaudo_pagado: pago, recaudo_programado: pago, mora: c.mora, cartera_total: Math.round((c.cartera_total - pago) * 100) / 100 };
+}
 
 type ContenidoInforme = { cifras: CifraProyecto[]; separaciones: SeparacionInforme[]; mora_destacada: MoraDestacada[] };
 
@@ -403,27 +407,6 @@ export function limpiarMoraDestacada(v: unknown): MoraDestacada[] {
   });
 }
 
-// ── Avisos de pendientes ────────────────────────────────────────────
-
-/** Evento de ventana que se emite al crear, enviar o revisar un informe (refresca el contador del menú). */
-export const EVENTO_INFORMES = "ag:informes-cartera-cambiaron";
-
-export interface PendientesInformes {
-  puedeRevisar: boolean;
-  porRevisar: { id: string; periodo: string }[];
-  conObservaciones: { id: string; periodo: string }[];
-}
-
-/** Lo que le toca a cada quien: quien revisa, los enviados; el equipo de cartera, los devueltos. */
-export function pendientesDeUsuario(p: PendientesInformes): { n: number; texto: string } {
-  if (p.puedeRevisar) {
-    const n = p.porRevisar.length;
-    return { n, texto: n === 1 ? "1 informe de cartera por revisar" : `${n} informes de cartera por revisar` };
-  }
-  const n = p.conObservaciones.length;
-  return { n, texto: n === 1 ? "1 informe de cartera con observaciones" : `${n} informes de cartera con observaciones` };
-}
-
 // ── Cuadro anual (equivalente al «Cuadro control de recaudo y mora») ─
 
 export const MESES_CORTOS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -431,7 +414,7 @@ export const MESES_CORTOS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "A
 export interface MesCuadro {
   mes: number; // 1..12
   periodo: string; // YYYY-MM-01
-  informe: Pick<InformeResumen, "id" | "estado"> | null;
+  informe: Pick<InformeResumen, "id"> | null;
   resumen: ResumenInforme | null;
 }
 
@@ -449,22 +432,18 @@ export interface CuadroAnual {
   cumplimientoAnio: number | null;
 }
 
-/**
- * Arma el cuadro del año a partir de los informes. Con `soloAprobados`,
- * los meses sin aprobar quedan vacíos (cifras oficiales).
- */
+/** Arma el cuadro del año a partir de los informes. */
 export function construirCuadroAnual(
-  informes: (Pick<InformeResumen, "id" | "periodo" | "estado" | "cifras" | "separaciones"> & { origen?: OrigenInforme })[],
+  informes: (Pick<InformeResumen, "id" | "periodo" | "cifras" | "separaciones"> & { origen?: OrigenInforme })[],
   anio: number,
-  soloAprobados = false,
 ): CuadroAnual {
   const meses: MesCuadro[] = Array.from({ length: 12 }, (_, k) => {
     const periodo = `${anio}-${String(k + 1).padStart(2, "0")}-01`;
-    const inf = informes.find((i) => i.periodo === periodo && (!soloAprobados || i.estado === "aprobado")) ?? null;
+    const inf = informes.find((i) => i.periodo === periodo) ?? null;
     return {
       mes: k + 1,
       periodo,
-      informe: inf ? { id: inf.id, estado: inf.estado } : null,
+      informe: inf ? { id: inf.id } : null,
       resumen: inf ? calcularResumen(inf.cifras, inf.separaciones, inf.origen) : null,
     };
   });

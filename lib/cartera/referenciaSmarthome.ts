@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════════
-// Referencia Smarthome para la REVISIÓN de informes mensuales de cartera.
+// Referencia Smarthome para comparar los informes mensuales de cartera digitados a mano.
 // Solo lectura y solo lo validado contra los informes de 2026:
 //
 //   · Proyecto: únicamente Lotes Reserva del Manantial. Aqua no se compara

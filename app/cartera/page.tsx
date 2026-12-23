@@ -47,9 +47,9 @@ export default async function CarteraPage() {
     cobradores = soloCartera.length ? soloCartera : all;
   }
 
-  // Informe mensual de cartera: aprobar/devolver requiere el permiso «cartera_revision».
+  // Informe mensual de cartera: compararlo con SmartHome requiere el permiso «cartera_revision».
   const usuario = demo ? null : await usuarioServidor();
-  const puedeRevisar = puedeVer(usuario, "cartera_revision");
+  const puedeComparar = puedeVer(usuario, "cartera_revision");
   const clientes: ClienteCartera[] = rows.map((r) => ({ prospect_id: r.prospect_id, cliente: r.cliente, project_name: r.project_name, monto_en_mora: r.monto_en_mora }));
 
   return (
@@ -67,7 +67,7 @@ export default async function CarteraPage() {
         </div>
       )}
 
-      {!demo && <InformeMensual clientes={clientes} puedeRevisar={puedeRevisar} />}
+      {!demo && <InformeMensual clientes={clientes} puedeComparar={puedeComparar} />}
 
       {rows.length === 0 ? (
         <div className="table-wrap" style={{ padding: 24 }}>

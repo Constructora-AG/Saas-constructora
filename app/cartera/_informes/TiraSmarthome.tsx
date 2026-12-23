@@ -1,6 +1,6 @@
 "use client";
 // ════════════════════════════════════════════════════════════════════
-// Tira de 12 meses «Referencia Smarthome» del cuadro anual (solo quien revisa).
+// Tira de 12 meses «Referencia Smarthome» del cuadro anual (solo con el permiso).
 // Cada mes muestra ✓ si el recaudo real de Lotes coincide con Smarthome o la
 // diferencia; al pulsarlo se despliega el detalle y la posible causa.
 // La tabla completa queda detrás de «Ver tabla detallada».

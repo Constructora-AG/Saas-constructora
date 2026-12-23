@@ -1,5 +1,5 @@
 "use client";
-// Formulario por secciones del informe mensual de cartera (crear / editar).
+// Formulario por secciones para corregir un informe mensual de cartera abierto.
 // Mismo orden que el informe de gestión: periodo → cifras por proyecto →
 // separaciones → clientes en mora → análisis → adjunto. En un informe generado
 // desde SmartHome solo se edita Cascada Real (no está en SmartHome) y los textos.
@@ -8,15 +8,14 @@ import { createPortal } from "react-dom";
 import { IconAlert } from "../../icons";
 import { InputMonto, montoDigitado } from "@/app/components/InputMonto";
 import {
+  CUOTA_CASCADA,
   MESES_CORTOS,
   NOMBRE_PROYECTO,
   PROYECTOS_INFORME,
   PROYECTO_MANUAL,
   calcularResumen,
   informeAnterior,
-  faltantesParaEnviar,
   nombrePeriodo,
-  periodoDesdeMes,
   proyectosDe,
   type AdjuntoInforme,
   type CifraProyecto,
@@ -48,14 +47,6 @@ interface MoraForm { proyecto: ProyectoInforme; cliente: string; prospect_id: st
 
 const CIFRA0: CifraForm = { recaudo_pagado: "", recaudo_programado: "", mora: "", cartera_total: "", sinMovimiento: false };
 
-/** Mes anterior al actual en formato YYYY-MM (el informe suele ser del mes cerrado). */
-function mesAnterior(): string {
-  const d = new Date();
-  d.setDate(1);
-  d.setMonth(d.getMonth() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
 const aTexto = (n: number) => (n ? String(n) : "0");
 
 const MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -66,7 +57,6 @@ const fechaLarga = (iso: string | null) => (iso ? `${Number(iso.slice(8, 10))} d
 const listaNatural = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} y ${xs[xs.length - 1]}`);
 
 export interface GuardarInforme {
-  periodo: string;
   cifras: CifraProyecto[];
   separaciones: SeparacionInforme[];
   mora_destacada: MoraDestacada[];
@@ -79,24 +69,19 @@ export interface GuardarInforme {
 export function InformeForm({
   informe,
   clientes,
-  periodosUsados,
   historial,
-  periodoSugerido,
   onGuardar,
   onCancelar,
   onAbrirAdjunto,
   onCambio,
   pie,
 }: {
-  informe: InformeResumen | null;
+  /** Informe generado desde SmartHome y todavía abierto. */
+  informe: InformeResumen;
   clientes: ClienteCartera[];
-  /** Meses que ya tienen informe (YYYY-MM-01), para avisar antes de guardar. */
-  periodosUsados: string[];
   /** Informes registrados: se compara cada cifra con el informe anterior. */
   historial: Pick<InformeResumen, "id" | "periodo" | "cifras">[];
-  /** Mes propuesto para un informe nuevo (YYYY-MM); por defecto, el mes anterior. */
-  periodoSugerido?: string;
-  onGuardar: (datos: GuardarInforme, enviar: boolean) => Promise<string | null>;
+  onGuardar: (datos: GuardarInforme) => Promise<string | null>;
   onCancelar: () => void;
   onAbrirAdjunto: () => void;
   onCambio: () => void;
@@ -104,22 +89,18 @@ export function InformeForm({
   pie?: HTMLElement | null;
 }) {
   const uid = useId();
-  const origen = informe?.origen ?? "manual";
-  const generado = origen === "smarthome";
-  // Generado: Aqua y Lotes vienen de SmartHome y quedan fijos; se edita Cascada Real.
-  const editables = useMemo(() => (generado ? proyectosDe(origen).filter((p) => p.id === PROYECTO_MANUAL) : proyectosDe(origen)), [generado, origen]);
-  const esEditable = (p: ProyectoInforme) => editables.some((x) => x.id === p);
-  const PROY0: ProyectoInforme = generado ? PROYECTO_MANUAL : "lotes_manantial";
+  // Aqua y Lotes vienen de SmartHome y quedan fijos; se edita Cascada Real.
+  const editables = useMemo(() => proyectosDe("smarthome").filter((p) => p.id === PROYECTO_MANUAL), []);
+  const esEditable = (p: ProyectoInforme) => p === PROYECTO_MANUAL;
   const fijas = useMemo(() => ({
-    cifras: generado ? (informe?.cifras ?? []).filter((c) => c.proyecto !== PROYECTO_MANUAL) : [],
-    separaciones: generado ? (informe?.separaciones ?? []).filter((x) => x.proyecto !== PROYECTO_MANUAL) : [],
-    mora_destacada: generado ? (informe?.mora_destacada ?? []).filter((x) => x.proyecto !== PROYECTO_MANUAL) : [],
-  }), [generado, informe]);
-  const [periodo, setPeriodo] = useState(informe ? informe.periodo.slice(0, 7) : periodoSugerido ?? mesAnterior());
+    cifras: informe.cifras.filter((c) => c.proyecto !== PROYECTO_MANUAL),
+    separaciones: informe.separaciones.filter((x) => x.proyecto !== PROYECTO_MANUAL),
+    mora_destacada: informe.mora_destacada.filter((x) => x.proyecto !== PROYECTO_MANUAL),
+  }), [informe]);
   const [cifras, setCifras] = useState<Record<ProyectoInforme, CifraForm>>(() => {
     const base = {} as Record<ProyectoInforme, CifraForm>;
     for (const p of PROYECTOS_INFORME) {
-      const c = informe?.cifras.find((x) => x.proyecto === p.id);
+      const c = informe.cifras.find((x) => x.proyecto === p.id);
       const ceros = c && !c.recaudo_pagado && !c.recaudo_programado && !c.mora && !c.cartera_total;
       base[p.id] = c
         ? ceros
@@ -132,15 +113,15 @@ export function InformeForm({
   // Explicaciones de cartera de informes anteriores (ya no se piden): se conservan al guardar.
   const [justif] = useState<Record<ProyectoInforme, string>>(() => {
     const base = {} as Record<ProyectoInforme, string>;
-    for (const p of PROYECTOS_INFORME) base[p.id] = informe?.cifras.find((x) => x.proyecto === p.id)?.justificacion_cartera ?? "";
+    for (const p of PROYECTOS_INFORME) base[p.id] = informe.cifras.find((x) => x.proyecto === p.id)?.justificacion_cartera ?? "";
     return base;
   });
-  const [seps, setSeps] = useState<SepForm[]>(() => (informe?.separaciones ?? []).filter((s) => esEditable(s.proyecto)).map((s) => ({ ...s, valor: String(s.valor) })));
-  const [moras, setMoras] = useState<MoraForm[]>(() => (informe?.mora_destacada ?? []).filter((m) => esEditable(m.proyecto)).map((m) => ({ ...m, valor: String(m.valor) })));
-  const [analisis, setAnalisis] = useState(informe?.analisis ?? "");
-  const [recomendaciones, setRecomendaciones] = useState(informe?.recomendaciones ?? "");
+  const [seps, setSeps] = useState<SepForm[]>(() => informe.separaciones.filter((s) => esEditable(s.proyecto)).map((s) => ({ ...s, valor: String(s.valor) })));
+  const [moras, setMoras] = useState<MoraForm[]>(() => informe.mora_destacada.filter((m) => esEditable(m.proyecto)).map((m) => ({ ...m, valor: String(m.valor) })));
+  const [analisis, setAnalisis] = useState(informe.analisis ?? "");
+  const [recomendaciones, setRecomendaciones] = useState(informe.recomendaciones ?? "");
   const [adjunto, setAdjunto] = useState<AdjuntoInforme | null | undefined>(undefined);
-  const [guardando, setGuardando] = useState<"borrador" | "enviar" | null>(null);
+  const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [faltan, setFaltan] = useState<string[]>([]);
 
@@ -182,10 +163,10 @@ export function InformeForm({
     return { cifras: cs, separaciones: ss, mora_destacada: ms, errores };
   }, [cifras, justif, seps, moras, fijas, editables]);
 
-  const resumen = useMemo(() => calcularResumen(datos.cifras, datos.separaciones, origen), [datos, origen]);
+  const resumen = useMemo(() => calcularResumen(datos.cifras, datos.separaciones, "smarthome"), [datos]);
   const pendientes = useMemo(
-    () => proyectosDe(origen).filter((p) => !datos.cifras.some((c) => c.proyecto === p.id)).map((p) => p.id),
-    [datos, origen],
+    () => proyectosDe("smarthome").filter((p) => !datos.cifras.some((c) => c.proyecto === p.id)).map((p) => p.id),
+    [datos],
   );
 
   // Al aparecer un error, se lleva el foco al mensaje (visible junto a los botones).
@@ -193,46 +174,34 @@ export function InformeForm({
   useEffect(() => {
     if (error) errorRef.current?.focus();
   }, [error, faltan]);
-  const periodoISO = periodoDesdeMes(periodo);
-  // Informe anterior más reciente (sin contar este) para comparar cada cifra.
-  const anterior = useMemo(
-    () => (periodoISO ? informeAnterior(historial.filter((x) => x.id !== informe?.id), periodoISO) : null),
-    [historial, informe?.id, periodoISO],
-  );
+  // Informe anterior más reciente para comparar cada cifra.
+  const anterior = useMemo(() => informeAnterior(historial, informe.periodo), [historial, informe.periodo]);
   const mesAnt = anterior ? MESES_CORTOS[Number(anterior.periodo.slice(5, 7)) - 1] : "";
-  const periodoRepetido = periodoISO !== null && periodoISO !== informe?.periodo && periodosUsados.includes(periodoISO);
   const totalSeps = datos.separaciones.filter((x) => esEditable(x.proyecto)).reduce((s, x) => s + x.valor, 0);
   const totalSepsFijas = fijas.separaciones.reduce((s, x) => s + x.valor, 0);
 
-  async function guardar(enviar: boolean) {
+  async function guardar() {
     setError(null);
     setFaltan([]);
-    if (!periodoISO) { setError("Elige el mes del informe."); return; }
-    if (periodoRepetido && !generado) { setError(`Ya existe un informe de ${nombrePeriodo(periodoISO)}. Ábrelo desde la lista.`); return; }
     if (datos.errores.length) { setError("Revisa los valores marcados."); setFaltan(datos.errores); return; }
     if (datos.separaciones.some((s) => !s.cliente)) { setError("Cada separación necesita el nombre del cliente."); return; }
     if (datos.mora_destacada.some((m) => !m.cliente)) { setError("Cada cliente en mora necesita el nombre."); return; }
-    if (enviar) {
-      const f = faltantesParaEnviar({ cifras: datos.cifras, separaciones: datos.separaciones, analisis, origen });
-      if (f.length) { setError("Falta información para enviar a revisión. Puedes guardarlo como borrador mientras tanto."); setFaltan(f); return; }
-    }
-    setGuardando(enviar ? "enviar" : "borrador");
+    setGuardando(true);
     const err = await onGuardar({
-      periodo,
       cifras: datos.cifras,
       separaciones: datos.separaciones,
       mora_destacada: datos.mora_destacada,
       analisis,
       recomendaciones,
       ...(adjunto !== undefined ? { adjunto } : {}),
-    }, enviar);
-    setGuardando(null);
+    });
+    setGuardando(false);
     if (err) setError(err);
   }
 
-  const submit = (e: FormEvent) => { e.preventDefault(); void guardar(false); };
+  const submit = (e: FormEvent) => { e.preventDefault(); void guardar(); };
 
-  const nombreAdjunto = adjunto === undefined ? informe?.adjunto_nombre ?? null : adjunto?.name ?? null;
+  const nombreAdjunto = adjunto === undefined ? informe.adjunto_nombre ?? null : adjunto?.name ?? null;
   const elegirCliente = (i: number, texto: string) => {
     marcar();
     const c = clientes.find((x) => `${x.cliente} · ${x.project_name}` === texto);
@@ -247,37 +216,20 @@ export function InformeForm({
 
   return (
     <form id={`${uid}-form`} onSubmit={submit} style={{ display: "grid", gap: 18 }} noValidate>
-      {informe?.estado === "observado" && informe.observaciones && (
-        <div className="info-bar" role="note" style={{ background: "var(--warn-soft)", color: "var(--text)" }}>
-          <span aria-hidden="true" style={{ fontWeight: 700, color: "var(--warn)" }}>!</span>
-          <div><b>Observaciones de la revisión:</b> <span style={{ whiteSpace: "pre-wrap" }}>{informe.observaciones}</span></div>
-        </div>
-      )}
-
       {/* 1. Periodo */}
       <section aria-labelledby={`${uid}-s1`} style={{ display: "grid", gap: 8 }}>
         <h3 id={`${uid}-s1`} className="section-title" style={{ margin: 0 }}>1. Mes del informe</h3>
-        {generado ? (
-          <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-2)" }}>
-            <b style={{ color: "var(--text)" }}>{nombrePeriodo(informe!.periodo)}</b> · generado desde SmartHome con corte
-            del {fechaLarga(informe!.corte_desde)} al {fechaLarga(informe!.corte_hasta)}. El mes no se puede cambiar.
-          </p>
-        ) : (
-          <>
-            <label className="field" style={{ maxWidth: 260 }}>Mes informado *
-              <input className="input" type="month" required value={periodo} aria-invalid={periodoRepetido || !periodoISO}
-                onChange={(e) => { marcar(); setPeriodo(e.target.value); }} />
-            </label>
-            {periodoRepetido && <span role="alert" style={{ color: "var(--high)", fontSize: 12.5 }}>Ya hay un informe de {nombrePeriodo(periodoISO!)}. Ábrelo desde la lista para editarlo.</span>}
-          </>
-        )}
+        <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-2)" }}>
+          <b style={{ color: "var(--text)" }}>{nombrePeriodo(informe.periodo)}</b> · generado desde SmartHome con corte
+          del {fechaLarga(informe.corte_desde)} al {fechaLarga(informe.corte_hasta)}. El mes no se puede cambiar.
+        </p>
       </section>
 
       {/* 2. Cifras */}
       <section aria-labelledby={`${uid}-s2`} style={{ display: "grid", gap: 10 }}>
         <h3 id={`${uid}-s2`} className="section-title" style={{ margin: 0 }}>2. Cifras por proyecto</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          {generado && <>Aqua y Lotes vienen de SmartHome y no se editan (están en el resumen calculado). Aquí va solo Cascada Real, que no está en SmartHome. </>}
+          Aqua y Lotes vienen de SmartHome y no se editan (están en el resumen calculado). Cascada Real no está en SmartHome: se llena sola con su cuota fija de {COP.format(CUOTA_CASCADA)}; corrígela si este mes pagó otro valor.{" "}
           Escribe los valores en pesos. Si un proyecto no tuvo movimiento en el mes, marca «Sin movimiento».
           {anterior && <> Bajo cada campo aparece el valor de {nombrePeriodo(anterior.periodo)} como referencia.</>}
         </p>
@@ -324,7 +276,7 @@ export function InformeForm({
         <h3 id={`${uid}-s3`} className="section-title" style={{ margin: 0 }}>3. Separaciones eliminadas del proyectado</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           Se restan del recaudo pagado del proyecto para obtener el recaudo real (cuota inicial sin separaciones).
-          {generado && <> SmartHome registró {fijas.separaciones.length} en Aqua y Lotes por <span className="num">{COP.format(totalSepsFijas)}</span>; esas no se editan. Aquí agrega solo las de Cascada Real.</>}
+          {" "}SmartHome registró {fijas.separaciones.length} en Aqua y Lotes por <span className="num">{COP.format(totalSepsFijas)}</span>; esas no se editan. Aquí agrega solo las de Cascada Real.
         </p>
         {seps.map((s, i) => (
           <div key={i} style={{ ...fila, gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", alignItems: "end" }} role="group" aria-label={`Separación ${i + 1}`}>
@@ -349,7 +301,7 @@ export function InformeForm({
           </div>
         ))}
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { marcar(); setSeps((a) => [...a, { proyecto: PROY0, cliente: "", lote: "", manzana: "", valor: "" }]); }}>+ Agregar separación</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { marcar(); setSeps((a) => [...a, { proyecto: PROYECTO_MANUAL, cliente: "", lote: "", manzana: "", valor: "" }]); }}>+ Agregar separación</button>
           {seps.length > 0 && <span className="muted" style={{ fontSize: 13 }}>Total separaciones <b className="num">{COP.format(totalSeps)}</b></span>}
         </div>
       </section>
@@ -359,7 +311,7 @@ export function InformeForm({
         <h3 id={`${uid}-s4`} className="section-title" style={{ margin: 0 }}>4. Clientes en mora destacados</h3>
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
           Busca el cliente en la lista de cartera para vincularlo con su ficha; si no aparece, escribe el nombre.
-          {generado && <> SmartHome destacó {fijas.mora_destacada.length} {fijas.mora_destacada.length === 1 ? "cliente" : "clientes"} de Aqua y Lotes; se ven al abrir el informe. Aquí agrega solo los de Cascada Real.</>}
+          {" "}SmartHome destacó {fijas.mora_destacada.length} {fijas.mora_destacada.length === 1 ? "cliente" : "clientes"} de Aqua y Lotes; se ven al abrir el informe. Aquí agrega solo los de Cascada Real.
         </p>
         <datalist id={`${uid}-clientes`}>
           {clientes.map((c) => <option key={c.prospect_id} value={`${c.cliente} · ${c.project_name}`} />)}
@@ -385,7 +337,7 @@ export function InformeForm({
           </div>
         ))}
         <div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { marcar(); setMoras((a) => [...a, { proyecto: PROY0, cliente: "", prospect_id: null, detalle: "", valor: "" }]); }}>+ Agregar cliente en mora</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { marcar(); setMoras((a) => [...a, { proyecto: PROYECTO_MANUAL, cliente: "", prospect_id: null, detalle: "", valor: "" }]); }}>+ Agregar cliente en mora</button>
         </div>
       </section>
 
@@ -455,11 +407,8 @@ export function InformeForm({
           </div>
         )}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <button type="button" className="btn btn-ghost" onClick={onCancelar} disabled={guardando !== null}>Cancelar</button>
-          <button type="submit" form={`${uid}-form`} className="btn btn-ghost" disabled={guardando !== null}>{guardando === "borrador" ? "Guardando…" : "Guardar borrador"}</button>
-          <button type="button" className="btn btn-primary" disabled={guardando !== null} onClick={() => void guardar(true)}>
-            {guardando === "enviar" ? "Enviando…" : "Guardar y enviar a revisión"}
-          </button>
+          <button type="button" className="btn btn-ghost" onClick={onCancelar} disabled={guardando}>Cancelar</button>
+          <button type="submit" form={`${uid}-form`} className="btn btn-primary" disabled={guardando}>{guardando ? "Guardando…" : "Guardar cambios"}</button>
         </div>
       </div>
       ); return pie ? createPortal(acciones, pie) : acciones; })()}

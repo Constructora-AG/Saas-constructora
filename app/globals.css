@@ -110,8 +110,6 @@ h1, h2, h3 { margin: 0; }
 .nav-item.active { background: var(--sidebar-active-bg); color: #fff; font-weight: 600; box-shadow: inset 2px 0 0 var(--brand-500); }
 .nav-item-icon { width: 18px; height: 18px; flex: none; display: grid; place-items: center; opacity: .85; }
 .nav-item-icon svg { width: 18px; height: 18px; }
-/* Contador de pendientes junto a un ítem del menú (p. ej. informes de cartera por revisar). */
-.nav-badge { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--mid); color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
 /* Texto solo para lectores de pantalla. */
 .sr-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -145,7 +143,6 @@ h1, h2, h3 { margin: 0; }
 }
 .topbar-burger svg { width: 20px; height: 20px; }
 .topbar-burger { position: relative; }
-.topbar-burger-dot { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--mid); box-shadow: 0 0 0 2px var(--surface); }
 
 /* ── Encabezados de página ────────────────────────────── */
 .page-head { margin-bottom: 24px; }

@@ -18,7 +18,7 @@ import {
 
 // GET /api/cartera/informes/referencia?periodo=YYYY-MM  → un mes (vista del informe)
 // GET /api/cartera/informes/referencia?anio=YYYY        → los 12 meses (cuadro anual)
-// Referencia Smarthome (solo lectura) para revisar informes: recaudo real y
+// Referencia Smarthome (solo lectura) para comparar informes: recaudo real y
 // separaciones de Lotes Reserva del Manantial, diferencia contra el informe y
 // posible causa. En el modo de un mes también verifica en Smarthome los clientes
 // en mora del informe y lista las unidades con dos ventas activas (datos por depurar).

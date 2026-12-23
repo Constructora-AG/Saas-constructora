@@ -1,13 +1,13 @@
 "use client";
-// Vista de un informe de cartera: lectura completa + acciones de revisión.
-import { useId, useMemo, useState } from "react";
+// Vista de un informe de cartera: lectura completa y, mientras siga abierto, su edición.
+import { useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   ACCION_LABEL,
   NOMBRE_PROYECTO,
   calcularResumen,
   carteraAtipica,
-  faltantesParaEnviar,
+  faltantesDelInforme,
   formatoVariacion,
   nombrePeriodo,
   type InformeResumen,
@@ -17,10 +17,9 @@ import {
 } from "@/lib/cartera/informes";
 import { IconAlert, IconChart, IconCoins, IconWallet } from "../../icons";
 import { COP, Cumplimiento, EstadoBadge, ResumenTabla, fmtFechaHora, pct } from "./comun";
+import { informeCerrado } from "@/lib/cartera/informeSmarthome";
 import { ReferenciaSmarthome } from "./ReferenciaSmarthome";
 import { DetalleSmarthome } from "./DetalleSmarthome";
-
-export type AccionRevision = "aprobar" | "devolver" | "reabrir";
 
 type CampoComparado = "real" | "programado" | "mora" | "carteraTotal";
 // Cartera total primero: es la que puede pedir explicación y debe verse sin desplazar la tabla.
@@ -118,10 +117,8 @@ function Comparacion({ informe, resumen, anterior }: { informe: InformeResumen; 
 export function InformeDetalle({
   informe,
   anterior,
-  puedeRevisar,
+  puedeComparar,
   onEditar,
-  onEliminar,
-  onRevisar,
   onAbrirAdjunto,
   onActualizado,
   avisoSmarthome,
@@ -130,10 +127,8 @@ export function InformeDetalle({
   informe: InformeResumen;
   /** Informe anterior más reciente, para la comparación (null si no hay). */
   anterior: InformeResumen | null;
-  puedeRevisar: boolean;
+  puedeComparar: boolean;
   onEditar: () => void;
-  onEliminar: () => void;
-  onRevisar: (accion: AccionRevision, nota: string) => Promise<string | null>;
   onAbrirAdjunto: () => void;
   /** Un informe generado se actualizó desde SmartHome (para refrescar la lista). */
   onActualizado?: (i: InformeResumen, texto: string) => void;
@@ -143,25 +138,8 @@ export function InformeDetalle({
 }) {
   const uid = useId();
   const resumen = useMemo(() => calcularResumen(informe.cifras, informe.separaciones, informe.origen), [informe]);
-  const faltan = informe.estado === "borrador" ? faltantesParaEnviar(informe) : [];
-  const [modo, setModo] = useState<"devolver" | "reabrir" | null>(null);
-  const [nota, setNota] = useState("");
-  const [ocupado, setOcupado] = useState<AccionRevision | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const editable = informe.estado === "borrador" || informe.estado === "observado";
-
-  async function revisar(accion: AccionRevision) {
-    setError(null);
-    if (accion !== "aprobar" && !nota.trim()) {
-      setError(accion === "devolver" ? "Escribe las observaciones para quien subió el informe." : "Escribe por qué se reabre el informe.");
-      return;
-    }
-    setOcupado(accion);
-    const err = await onRevisar(accion, nota.trim());
-    setOcupado(null);
-    if (err) setError(err);
-    else { setModo(null); setNota(""); }
-  }
+  const cerrado = informeCerrado(informe);
+  const faltan = cerrado ? [] : faltantesDelInforme(informe);
 
   const sub = resumen.subtotal;
   const separacionesTotal = informe.separaciones.reduce((s, x) => s + x.valor, 0);
@@ -170,24 +148,18 @@ export function InformeDetalle({
   return (
     <div style={{ display: "grid", gap: 20 }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <EstadoBadge estado={informe.estado} />
+        <EstadoBadge informe={informe} />
         <span className="muted" style={{ fontSize: 12.5 }}>
-          Registrado por <b>{informe.creado_por ?? "—"}</b>
-          {informe.enviado_at && <> · enviado {fmtFechaHora(informe.enviado_at)}</>}
-          {informe.revisado_por && informe.revisado_at && <> · última revisión: {informe.revisado_por}, {fmtFechaHora(informe.revisado_at)}</>}
+          {informe.origen === "smarthome"
+            ? <>Generado desde SmartHome el {fmtFechaHora(informe.generado_at)}</>
+            : <>Registrado por <b>{informe.creado_por ?? "—"}</b>{informe.revisado_por && informe.revisado_at && <> · revisado por {informe.revisado_por}, {fmtFechaHora(informe.revisado_at)}</>}</>}
         </span>
       </div>
 
-      {informe.estado === "observado" && informe.observaciones && (
-        <div className="info-bar" role="note" style={{ background: "var(--warn-soft)", color: "var(--text)" }}>
-          <span aria-hidden="true" style={{ fontWeight: 700, color: "var(--warn)" }}>!</span>
-          <div><b>Observaciones de la revisión:</b> <span style={{ whiteSpace: "pre-wrap" }}>{informe.observaciones}</span></div>
-        </div>
-      )}
       {faltan.length > 0 && (
         <div className="info-bar" role="note">
           <IconAlert />
-          <div><b>Borrador incompleto.</b> Para enviarlo a revisión falta: {faltan.join("; ")}.</div>
+          <div><b>Informe incompleto.</b> Falta: {faltan.join("; ")}. Complétalo con «Editar informe».</div>
         </div>
       )}
 
@@ -199,8 +171,8 @@ export function InformeDetalle({
         </section>
       )}
 
-      {/* Manual: solo para quien revisa, y primero: lo que más revisa es si el recaudo del mes coincide con Smarthome. */}
-      {puedeRevisar && informe.origen !== "smarthome" && (
+      {/* Manual: solo con el permiso, y primero: lo que más se mira es si el recaudo del mes coincide con Smarthome. */}
+      {puedeComparar && informe.origen !== "smarthome" && (
         <section aria-labelledby={`${uid}-sh`} style={{ display: "grid", gap: 8 }}>
           <h3 id={`${uid}-sh`} className="section-title" style={{ margin: 0 }}>Referencia Smarthome</h3>
           <ReferenciaSmarthome informe={informe} />
@@ -305,53 +277,11 @@ export function InformeDetalle({
 
       {/* Acciones: en el pie fijo del panel. */}
       {(() => { const acciones = (
-      <div style={{ display: "grid", gap: 10 }}>
-        {modo && (
-          <label className="field">
-            {modo === "devolver" ? "Observaciones para quien subió el informe *" : "Motivo para reabrir *"}
-            <textarea className="input" rows={3} value={nota} autoFocus onChange={(e) => { setNota(e.target.value); setError(null); }}
-              placeholder={modo === "devolver" ? "Ej. Revisar la cartera total de Aqua Etapa 1; no coincide con el mes anterior." : "Ej. Corregir el recaudo programado de Lotes."}
-              style={{ resize: "vertical", fontFamily: "inherit" }} />
-          </label>
-        )}
-        {error && <div role="alert" style={{ color: "var(--high)", fontSize: 13 }}>{error}</div>}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
-          {informe.estado === "borrador" && <button type="button" className="btn btn-ghost" onClick={onEliminar}>Eliminar borrador</button>}
-          {editable && <button type="button" className="btn btn-primary" onClick={onEditar}>{informe.estado === "observado" ? "Corregir informe" : "Continuar editando"}</button>}
-
-          {informe.estado === "enviado" && !puedeRevisar && (
-            <span className="muted" style={{ fontSize: 12.5, alignSelf: "center" }}>En revisión. Solo quien tiene el permiso «Revisar informes de cartera» puede aprobarlo o devolverlo.</span>
-          )}
-          {informe.estado === "enviado" && puedeRevisar && (
-            modo === "devolver" ? (
-              <>
-                <button type="button" className="btn btn-ghost" disabled={ocupado !== null} onClick={() => { setModo(null); setNota(""); setError(null); }}>Cancelar</button>
-                <button type="button" className="btn btn-peligro" disabled={ocupado !== null} onClick={() => void revisar("devolver")}>{ocupado === "devolver" ? "Devolviendo…" : "Devolver con observaciones"}</button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="btn btn-ghost" disabled={ocupado !== null} onClick={() => setModo("devolver")}>Devolver con observaciones…</button>
-                <button type="button" className="btn btn-primary" disabled={ocupado !== null} onClick={() => void revisar("aprobar")}>{ocupado === "aprobar" ? "Aprobando…" : "✓ Aprobar informe"}</button>
-              </>
-            )
-          )}
-          {informe.estado === "aprobado" && puedeRevisar && (
-            modo === "reabrir" ? (
-              <>
-                <button type="button" className="btn btn-ghost" disabled={ocupado !== null} onClick={() => { setModo(null); setNota(""); setError(null); }}>Cancelar</button>
-                <button type="button" className="btn btn-primary" disabled={ocupado !== null} onClick={() => void revisar("reabrir")}>{ocupado === "reabrir" ? "Reabriendo…" : "Reabrir para corrección"}</button>
-              </>
-            ) : (
-              <button type="button" className="btn btn-ghost" onClick={() => setModo("reabrir")}>Reabrir…</button>
-            )
-          )}
-          {informe.estado === "aprobado" && (
-            <span className="muted" style={{ fontSize: 12.5, alignSelf: "center" }}>
-              <Cumplimiento valor={sub.cumplimiento} /> · Informe cerrado.
-            </span>
-          )}
+          {cerrado
+            ? <span style={{ fontSize: 12.5, alignSelf: "center", color: "var(--text-2)" }}>Informe cerrado: ya no se puede cambiar.</span>
+            : <button type="button" className="btn btn-primary" onClick={onEditar}>Editar informe</button>}
         </div>
-      </div>
       ); return pie ? createPortal(acciones, pie) : acciones; })()}
     </div>
   );

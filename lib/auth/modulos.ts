@@ -61,9 +61,9 @@ export const MODULOS: Modulo[] = [
   { id: "usuarios", label: "Usuarios y roles", href: "/usuarios", seccion: "Administración", soloSuperadmin: true },
   // Otorgable: la página no muestra el token (el acceso a los datos lo da el token, que entrega Gerencia).
   { id: "conector_mcp", label: "Conector Claude (MCP)", href: "/conector-mcp", seccion: "Administración" },
-  // Permiso: aprobar o devolver el informe mensual de cartera (dentro de /cartera).
-  // Para ver y subir informes basta el módulo «cartera».
-  { id: "cartera_revision", label: "Revisar informes de cartera", href: "/cartera#informe-mensual", seccion: "Operación", permiso: true },
+  // Permiso: comparar los informes con SmartHome (dentro de /cartera). Los informes ya no se revisan: se
+  // conserva el id porque está guardado en los usuarios. Para verlos basta el módulo «cartera».
+  { id: "cartera_revision", label: "Comparar informes con SmartHome", href: "/cartera#informe-mensual", seccion: "Operación", permiso: true },
 ];
 
 /** Módulos que cada rol ve por defecto. */

@@ -8,7 +8,6 @@
 // ════════════════════════════════════════════════════════════════════
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ESTADOS_INFORME,
   MESES_CORTOS,
   PROYECTOS_INFORME,
   construirCuadroAnual,
@@ -17,6 +16,7 @@ import {
   type InformeResumen,
   type ResumenProyecto,
 } from "@/lib/cartera/informes";
+import { informeCerrado } from "@/lib/cartera/informeSmarthome";
 import { downloadBlob } from "@/lib/transporte/export";
 import { IconDownload } from "../../icons";
 import { COP, pct } from "./comun";
@@ -157,13 +157,11 @@ function bloqueSmarthome(c: Cuadro, meses: MesSmarthome[]): Bloque {
   };
 }
 
-const ETIQUETA_CORTA: Record<string, string> = { borrador: "Borrador", enviado: "Por revisar", observado: "Con observ.", aprobado: "Aprobado" };
-
-export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
+export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
   informes: InformeResumen[];
   onAbrir: (i: InformeResumen) => void;
-  /** Solo quien revisa ve la referencia de Smarthome. */
-  puedeRevisar?: boolean;
+  /** Solo con el permiso se ve la referencia de Smarthome. */
+  puedeComparar?: boolean;
 }) {
   const anios = useMemo(() => {
     const set = new Set(informes.map((i) => Number(i.periodo.slice(0, 4))));
@@ -171,14 +169,13 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
     return [...set].sort((a, b) => b - a);
   }, [informes]);
   const [anio, setAnio] = useState(() => Number(informes[0]?.periodo.slice(0, 4)) || new Date().getFullYear());
-  const [soloAprobados, setSoloAprobados] = useState(false);
   const [exportando, setExportando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cuadro = useMemo(() => construirCuadroAnual(informes, anio, soloAprobados), [informes, anio, soloAprobados]);
+  const cuadro = useMemo(() => construirCuadroAnual(informes, anio), [informes, anio]);
   const bloques = useMemo(() => bloquesDe(cuadro), [cuadro]);
 
-  // Referencia Smarthome (solo quien revisa): se consulta al elegir el año.
+  // Referencia Smarthome (solo con el permiso): se consulta al elegir el año.
   const [sh, setSh] = useState<{ anio: number; estado: "cargando" | "error" | "ok"; meses: MesSmarthome[]; error?: string } | null>(null);
   const cargarSh = useCallback(async (a: number) => {
     setSh({ anio: a, estado: "cargando", meses: [] });
@@ -191,11 +188,10 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
       setSh({ anio: a, estado: "error", meses: [], error: e instanceof Error ? e.message : "No se pudo consultar Smarthome" });
     }
   }, []);
-  useEffect(() => { if (puedeRevisar) void cargarSh(anio); }, [puedeRevisar, anio, cargarSh]);
+  useEffect(() => { if (puedeComparar) void cargarSh(anio); }, [puedeComparar, anio, cargarSh]);
   const bloqueSh = useMemo(() => (sh?.estado === "ok" && sh.anio === anio ? bloqueSmarthome(cuadro, sh.meses) : null), [sh, anio, cuadro]);
   const [verTablaSh, setVerTablaSh] = useState(false);
-  // Datos de la tira de meses: el informe respeta el filtro «Solo aprobados»; la pista
-  // del servidor se muestra solo si corresponde a la misma diferencia.
+  // Datos de la tira de meses: la pista del servidor se muestra solo si corresponde a la misma diferencia.
   const mesesTira = useMemo<MesTira[]>(() => {
     if (!bloqueSh || !sh) return [];
     const [inf, real, dif, sep, ant] = [0, 1, 2, 3, 4].map((i) => bloqueSh.filas[i].valores);
@@ -206,14 +202,15 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
       return { periodo: m.periodo, informe: inf[k], smarthome: real[k], diferencia: d, separaciones: sep[k], anticipos: ant[k], pista };
     });
   }, [bloqueSh, sh, cuadro]);
-  // La referencia Smarthome va primero: es lo que más consulta quien revisa (también en el Excel).
+  // La referencia Smarthome va primero: es lo que más se consulta (también en el Excel).
   const todos = useMemo(() => (bloqueSh ? [bloqueSh, ...bloques] : bloques), [bloques, bloqueSh]);
   // Orden en pantalla: gráficas → referencia Smarthome → bloques de los informes.
   const secciones = useMemo<(Bloque | "graficas" | "smarthome")[]>(
     () => (bloqueSh ? ["graficas", "smarthome", ...bloques] : ["graficas", ...bloques]),
     [bloques, bloqueSh],
   );
-  const sinAprobar = cuadro.meses.filter((m) => m.informe && m.informe.estado !== "aprobado").length;
+  // El único informe que todavía cambia (el del último mes terminado), si es de este año.
+  const abierto = informes.find((i) => i.periodo.startsWith(`${anio}-`) && !informeCerrado(i)) ?? null;
 
   async function exportar() {
     setExportando(true);
@@ -225,15 +222,12 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
       wb.creator = "Constructora Anaya Giraldo — Cartera";
       const ws = wb.addWorksheet(`Cuadro ${anio}`);
       ws.columns = [{ width: 34 }, ...MESES_CORTOS.map(() => ({ width: 15 })), { width: 17 }];
-      ws.addRow([`Cuadro control de recaudo y mora ${anio}${soloAprobados ? " (solo informes aprobados)" : ""}`]).font = { bold: true, size: 13 };
+      ws.addRow([`Cuadro control de recaudo y mora ${anio}`]).font = { bold: true, size: 13 };
       ws.addRow([`Generado ${new Date().toLocaleString("es-CO")} · ${cuadro.mesesConInforme} mes(es) con informe`]).font = { italic: true, color: { argb: "FF6A7484" } };
       for (const b of todos) {
         ws.addRow([]);
         ws.addRow([b.titulo.toUpperCase()]).font = { bold: true, color: { argb: "FF123A7A" } };
-        const head = ws.addRow([b.encabezado ?? "Proyecto", ...MESES_CORTOS.map((m, k) => {
-          const est = cuadro.meses[k].informe?.estado;
-          return est && est !== "aprobado" ? `${m} (${ETIQUETA_CORTA[est]})` : m;
-        }), b.columnaFinal]);
+        const head = ws.addRow([b.encabezado ?? "Proyecto", ...MESES_CORTOS.map((m, k) => (abierto && cuadro.meses[k].informe?.id === abierto.id ? `${m} (abierto)` : m)), b.columnaFinal]);
         head.font = { bold: true };
         head.eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF3FB" } }; });
         for (const f of b.filas) {
@@ -280,9 +274,9 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
                         {MESES_CORTOS[k]}
                       </button>
                     ) : MESES_CORTOS[k]}
-                    {m.informe && m.informe.estado !== "aprobado" && (
+                    {abierto && m.informe?.id === abierto.id && (
                       <span style={{ display: "block", fontSize: 10, fontWeight: 600, color: "var(--warn)", textTransform: "none", letterSpacing: 0 }}>
-                        {ESTADOS_INFORME[m.informe.estado].label}
+                        Abierto
                       </span>
                     )}
                   </th>
@@ -326,10 +320,6 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
             {anios.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </label>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--text-2)", paddingBottom: 9 }}>
-          <input type="checkbox" checked={soloAprobados} onChange={(e) => setSoloAprobados(e.target.checked)} />
-          Solo informes aprobados
-        </label>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => void exportar()} disabled={exportando || cuadro.mesesConInforme === 0}>
           <IconDownload width={15} height={15} /> {exportando ? "Generando…" : "Descargar Excel"}
@@ -345,12 +335,12 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
 
       {cuadro.mesesConInforme === 0 && (
         <p className="muted" style={{ margin: 0 }}>
-          {soloAprobados ? `No hay informes aprobados de ${anio}.` : `No hay informes registrados de ${anio}.`}
+          No hay informes registrados de {anio}.
         </p>
       )}
-      {sinAprobar > 0 && !soloAprobados && (
+      {abierto && (
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          Incluye {sinAprobar} mes(es) sin aprobar; su estado aparece bajo el nombre del mes. Marca «Solo informes aprobados» para ver solo cifras oficiales.
+          {nombrePeriodo(abierto.periodo)} sigue abierto: sus cifras se actualizan cada día con SmartHome.
         </p>
       )}
       {bloqueSh && (
@@ -361,10 +351,10 @@ export function CuadroAnual({ informes, onAbrir, puedeRevisar = false }: {
       )}
 
 
-      {puedeRevisar && cuadro.mesesConInforme > 0 && sh?.estado === "cargando" && (
+      {puedeComparar && cuadro.mesesConInforme > 0 && sh?.estado === "cargando" && (
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>Consultando la referencia de Smarthome…</p>
       )}
-      {puedeRevisar && sh?.estado === "error" && (
+      {puedeComparar && sh?.estado === "error" && (
         <div role="alert" style={{ fontSize: 12.5, color: "var(--high)" }}>
           No se pudo cargar la referencia de Smarthome: {sh.error}{" "}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void cargarSh(anio)}>Reintentar</button>

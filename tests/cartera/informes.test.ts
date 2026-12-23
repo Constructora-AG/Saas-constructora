@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   calcularResumen,
   carteraAtipica,
-  ESTADOS_ACTUALIZABLES,
+  cascadaDelMes,
   aplicarSmarthome,
   conservarSmarthome,
   proyectosDe,
@@ -12,12 +12,11 @@ import {
   informeAnterior,
   construirCuadroAnual,
   variacionAtipica,
-  faltantesParaEnviar,
+  faltantesDelInforme,
   limpiarCifras,
   limpiarMoraDestacada,
   limpiarSeparaciones,
   nombrePeriodo,
-  pendientesDeUsuario,
   periodoDesdeMes,
   type CifraProyecto,
   type SeparacionInforme,
@@ -59,16 +58,15 @@ test("sin base no hay división por cero (#DIV/0!)", () => {
   assert.equal(calcularResumen([], []).subtotal.cumplimiento, null);
 });
 
-test("para enviar se exigen los cuatro proyectos; el análisis es opcional", () => {
-  assert.deepEqual(faltantesParaEnviar({ cifras: OCTUBRE, separaciones: SEPARACIONES, analisis: "Ok" }), []);
-  const f = faltantesParaEnviar({ cifras: OCTUBRE.slice(0, 2), separaciones: [], analisis: " " });
+test("un informe completo tiene todos sus proyectos; el análisis es opcional", () => {
+  assert.deepEqual(faltantesDelInforme({ cifras: OCTUBRE, separaciones: SEPARACIONES }), []);
+  const f = faltantesDelInforme({ cifras: OCTUBRE.slice(0, 2), separaciones: [] });
   assert.ok(f.includes("Cifras de Aqua Etapa 2"));
   assert.ok(f.includes("Cifras de Lotes Reserva del Manantial"));
   assert.ok(!f.includes("Análisis del mes")); // el análisis es opcional (puede ir en la presentación adjunta)
-  const negativo = faltantesParaEnviar({
+  const negativo = faltantesDelInforme({
     cifras: OCTUBRE,
     separaciones: [{ ...SEPARACIONES[0], proyecto: "cascada_real_e1", valor: 1_000_000 }],
-    analisis: "Ok",
   });
   assert.equal(negativo.length, 1);
 });
@@ -94,23 +92,12 @@ test("periodo mensual", () => {
   assert.equal(nombrePeriodo("2026-10-01"), "Octubre 2026");
 });
 
-test("el permiso de revisión no bloquea la ruta ni cambia la página de inicio", () => {
+test("el permiso para comparar con SmartHome no bloquea la ruta ni cambia la página de inicio", () => {
   assert.equal(moduloDeRuta("/cartera")?.id, "cartera");
   assert.equal(puedeVer({ rol: "operacion", modulos: [] }, "cartera_revision"), false);
   assert.equal(puedeVer({ rol: "operacion", modulos: ["cartera_revision"] }, "cartera_revision"), true);
   assert.equal(puedeVer({ rol: "superadmin", modulos: [] }, "cartera_revision"), true);
   assert.equal(rutaInicial({ rol: "comercial", modulos: ["cartera_revision"] }), "/marketing");
-});
-
-test("el contador de pendientes depende de quién mira", () => {
-  const p = {
-    puedeRevisar: true,
-    porRevisar: [{ id: "a", periodo: "2026-10-01" }, { id: "b", periodo: "2026-09-01" }],
-    conObservaciones: [{ id: "c", periodo: "2026-08-01" }],
-  };
-  assert.deepEqual(pendientesDeUsuario(p), { n: 2, texto: "2 informes de cartera por revisar" });
-  assert.deepEqual(pendientesDeUsuario({ ...p, puedeRevisar: false, porRevisar: [] }), { n: 1, texto: "1 informe de cartera con observaciones" });
-  assert.equal(pendientesDeUsuario({ puedeRevisar: false, porRevisar: [], conObservaciones: [] }).n, 0);
 });
 
 test("el cuadro anual reproduce acumulados del Excel y promedia sobre meses con informe", () => {
@@ -120,7 +107,6 @@ test("el cuadro anual reproduce acumulados del Excel y promedia sobre meses con 
   const informes = real.map((r, k) => ({
     id: String(k),
     periodo: `2026-${String(k + 1).padStart(2, "0")}-01`,
-    estado: (k === 9 ? "enviado" : "aprobado") as "enviado" | "aprobado",
     cifras: [{ proyecto: "lotes_manantial" as const, recaudo_pagado: r, recaudo_programado: prog[k], mora: 0, cartera_total: 1 }],
     separaciones: [],
   }));
@@ -131,8 +117,6 @@ test("el cuadro anual reproduce acumulados del Excel y promedia sobre meses con 
   assert.equal(c.mesesConInforme, 10);
   assert.equal(Math.round(c.promedioReal!), 62_389_679); // no 51.991.399 (÷12)
   assert.equal(c.meses[0].resumen!.subtotal.cumplimiento!.toFixed(4), "0.8052"); // 80,52 % de enero
-  const oficiales = construirCuadroAnual(informes, 2026, true);
-  assert.equal(oficiales.mesesConInforme, 9); // octubre aún no está aprobado
 });
 
 test("variación atípica: la cartera total de Aqua E1 en mayo salta a la vista", () => {
@@ -142,7 +126,7 @@ test("variación atípica: la cartera total de Aqua E1 en mayo salta a la vista"
   assert.equal(variacionAtipica(0, 5), null);
 });
 
-test("la cartera total atípica se detecta, pero ya no exige explicación para enviar", () => {
+test("la cartera total atípica se detecta, pero no exige explicación", () => {
   const abril = { periodo: "2026-04-01", cifras: [{ proyecto: "aqua_e1" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 92_795_198 }] };
   const mayo = [
     ...OCTUBRE.filter((c) => c.proyecto !== "aqua_e1"),
@@ -151,9 +135,9 @@ test("la cartera total atípica se detecta, pero ya no exige explicación para e
   const v = carteraAtipica(mayo, abril);
   assert.equal(v.length, 1);
   assert.equal(formatoVariacion(v[0].variacion), "+256 %");
-  // Ya no falta nada para enviar, aunque no haya explicación.
-  assert.deepEqual(faltantesParaEnviar({ cifras: mayo, separaciones: [], analisis: "Ok" }), []);
-  // La explicación existente se conserva para mostrarla en la revisión.
+  // No falta nada, aunque no haya explicación.
+  assert.deepEqual(faltantesDelInforme({ cifras: mayo, separaciones: [] }), []);
+  // La explicación existente se conserva para mostrarla al ver el informe.
   const conExplicacion = mayo.map((c) => (c.proyecto === "aqua_e1" ? { ...c, justificacion_cartera: "Error de digitación corregido en junio" } : c));
   assert.equal(carteraAtipica(conExplicacion, abril)[0].justificacion, "Error de digitación corregido en junio");
   assert.equal(formatoVariacion(-0.7118), "−71 %");
@@ -197,14 +181,14 @@ test("un informe generado no deja cambiar las cifras de SmartHome, solo las de C
   assert.equal("mora_destacada" in patch, false); // lo que no vino en el body no se toca
 });
 
-test("un informe generado lleva Aqua como un solo proyecto y solo pide Cascada para enviarse", () => {
+test("un informe generado lleva Aqua como un solo proyecto y sin Cascada queda incompleto", () => {
   assert.deepEqual(proyectosDe("smarthome").map((p) => p.id), ["cascada_real_e1", "aqua", "lotes_manantial"]);
   assert.deepEqual(proyectosDe("manual").map((p) => p.id), ["cascada_real_e1", "aqua_e1", "aqua_e2", "lotes_manantial"]);
   const generadas = [
     { proyecto: "aqua" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 0 },
     { proyecto: "lotes_manantial" as const, recaudo_pagado: 0, recaudo_programado: 0, mora: 0, cartera_total: 0 },
   ];
-  assert.deepEqual(faltantesParaEnviar({ cifras: generadas, separaciones: [], analisis: null, origen: "smarthome" }), ["Cifras de Cascada Real Etapa 1"]);
+  assert.deepEqual(faltantesDelInforme({ cifras: generadas, separaciones: [], origen: "smarthome" }), ["Cifras de Cascada Real Etapa 1"]);
   assert.equal(calcularResumen(generadas, [], "smarthome").proyectos.length, 3);
 });
 
@@ -228,7 +212,6 @@ test("al actualizar desde SmartHome cambian Aqua y Lotes, y lo de Cascada Real s
   // Sin cambios en SmartHome no hay nada que registrar, aunque el orden de las filas sea otro.
   assert.equal(aplicarSmarthome(r, { ...nuevo, cifras: [...nuevo.cifras] }).cambio, false);
   assert.equal(aplicarSmarthome({ ...r, cifras: [...r.cifras].reverse() }, nuevo).cambio, false);
-  assert.deepEqual(ESTADOS_ACTUALIZABLES, ["borrador", "observado", "enviado"]); // aprobado queda fijo
 });
 
 test("actualizar sin cambios no cuenta como cambio aunque la base devuelva los campos en otro orden", () => {
@@ -251,8 +234,8 @@ test("en el cuadro anual, «Último mes» de mora y cartera suma el subtotal aun
     { proyecto: "lotes_manantial", recaudo_pagado: 8, recaudo_programado: 6, mora: 5, cartera_total: 50 },
   ];
   const cuadro = construirCuadroAnual([
-    { id: "o", periodo: "2026-10-01", estado: "aprobado", cifras: OCTUBRE, separaciones: [] },
-    { id: "n", periodo: "2026-11-01", estado: "enviado", cifras: nov, separaciones: [], origen: "smarthome" },
+    { id: "o", periodo: "2026-10-01", cifras: OCTUBRE, separaciones: [] },
+    { id: "n", periodo: "2026-11-01", cifras: nov, separaciones: [], origen: "smarthome" },
   ], 2026);
   for (const [titulo, total] of [["Cartera total en mora", 12], ["Cartera total", 120]] as const) {
     const filas = bloquesDe(cuadro).find((b) => b.titulo === titulo)!.filas;
@@ -260,4 +243,15 @@ test("en el cuadro anual, «Último mes» de mora y cartera suma el subtotal aun
     assert.equal(proyectos.reduce((t, f) => t + (f.final ?? 0), 0), total);
     assert.equal(filas.find((f) => f.tipo === "subtotal")!.final, total);
   }
+});
+
+test("Cascada Real se llena con su cuota fija y baja la cartera del mes anterior", () => {
+  // Noviembre 2026 a partir de octubre: lo mismo que se digitó a mano.
+  assert.deepEqual(cascadaDelMes(OCTUBRE), { proyecto: "cascada_real_e1", recaudo_pagado: 450_000, recaudo_programado: 450_000, mora: 0, cartera_total: 7_084_090 });
+  // La última cuota es lo que quede; después, cero.
+  const con = (cartera_total: number, mora = 0) => cascadaDelMes([{ ...OCTUBRE[0], cartera_total, mora }])!;
+  assert.deepEqual([con(334_090).recaudo_pagado, con(334_090).cartera_total], [334_090, 0]);
+  assert.deepEqual([con(0).recaudo_programado, con(0).cartera_total], [0, 0]);
+  assert.equal(con(1_000_000, 450_000).mora, 450_000); // una mora anotada sigue hasta que se corrija
+  assert.equal(cascadaDelMes(OCTUBRE.slice(1)), null);
 });
