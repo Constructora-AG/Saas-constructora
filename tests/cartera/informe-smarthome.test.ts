@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { VENTAS_POR_DESISTIR, generarInformeSmarthome, rangoCorte, ultimoPeriodoCerrado, type AbonoGen, type CuotaGen, type EventoPagoGen } from "@/lib/cartera/informeSmarthome";
+import { VENTAS_POR_DESISTIR, fechasDesistimiento, generarInformeSmarthome, rangoCorte, ultimoPeriodoCerrado, type AbonoGen, type CuotaGen, type EventoPagoGen } from "@/lib/cartera/informeSmarthome";
 
 test("el período es el mes calendario completo, del primero al último día", () => {
   assert.deepEqual(rangoCorte("2026-01-01"), { desde: "2026-01-01", hasta: "2026-01-31" });
@@ -256,4 +256,35 @@ test("un desistimiento posterior al cierre no cambia el mes: la venta existía y
   assert.deepEqual(lotes(generar("2026-11-01", "2026-12-22T08:21:33Z")), [0, 0, 0]);
   assert.deepEqual(lotes(generar("2026-11-01", "2026-12-23T08:21:40Z")), [0, 0, 13_000_000]);
   assert.deepEqual(lotes(generar("2026-12-01", null)), [0, 0, 0]);
+});
+
+test("la fecha del desistimiento sale del cambio de ciclo en el CRM, no del cambio de apartamento", () => {
+  const ciclo = (prospect_id: string, fecha: string | null, de: string, a: string) =>
+    ({ prospect_id, fecha, contenido: `Se ha actualizado el detalle de la oportunidad del cliente: Se ha cambiado el ciclo de venta de '${de}' a '${a}'. Se ha cambiado la probabilidad.` });
+  const COMPRA = "Ciclo de Compra: Compra", DESISTIDO = " Ciclo Desistido: Cartera", CANCELADO = "Ciclo Cancelado: No interesado";
+  const r = fechasDesistimiento([
+    ciclo("A", "2026-12-31T23:30:00+00:00", COMPRA, DESISTIDO), // hora de Colombia, aunque diga UTC: sigue siendo el 31
+    { prospect_id: "B", fecha: "2026-03-12T09:04:00+00:00", contenido: "Se ha cambiado el estado del inmueble MANZANA 2 LOTE 14 a disponible." }, // cambió de lote
+    // Desistió, se reactivó y volvió a desistir (llegan en desorden): vale la última vez.
+    ciclo("C", "2026-12-05T15:46:00+00:00", COMPRA, DESISTIDO), ciclo("C", "2026-11-17T14:56:00+00:00", COMPRA, DESISTIDO), ciclo("C", "2026-11-17T15:44:00+00:00", DESISTIDO, COMPRA),
+    ciclo("D", "2026-11-17T14:56:00+00:00", COMPRA, DESISTIDO), ciclo("D", "2026-11-18T15:44:00+00:00", DESISTIDO, COMPRA), // reactivada
+    // Cambiar el motivo o pasar a cancelado no mueve la fecha.
+    ciclo("E", "2026-11-20T10:00:00+00:00", COMPRA, DESISTIDO), ciclo("E", "2026-12-02T10:00:00+00:00", DESISTIDO, " Ciclo Desistido: Negociación Frustrada"), ciclo("E", "2026-12-03T10:00:00+00:00", DESISTIDO, CANCELADO),
+    ciclo("F", null, COMPRA, DESISTIDO),
+  ]);
+  assert.deepEqual(Object.fromEntries(r), { A: "2026-12-31", C: "2026-12-05", E: "2026-11-20" });
+});
+
+test("manda la fecha real del CRM aunque la sincronización detecte tarde el desistimiento", () => {
+  const cartera = (periodo: string, desistio_el: string | null, retirado_at: string) => generarInformeSmarthome(periodo, [
+    cuota("s0", "S", L, "2026-08-01", 2_000_000, 0, "venta_retirada"), cuota("s1", "S", L, "2026-12-15", 5_000_000, 0, "venta_retirada"),
+  ], [pago("s0", "S", "2026-08-01", 2_000_000, 1, "venta_retirada")],
+  [{ prospect_id: "S", cliente: "Sara Desiste", module: "MANZANA 4 LOTE 24", project_name: L, vigente: false, retirado_at, desistio_el }], null)
+    .cifras.find((x) => x.proyecto === "lotes_manantial")!.cartera_total;
+  assert.equal(cartera("2026-12-01", "2026-12-31", "2027-01-03T08:21:00Z"), 0); // la sincronización falló el 1 y el 2 de enero
+  assert.equal(cartera("2026-12-01", "2027-01-01", "2027-01-01T18:00:00Z"), 5_000_000); // detectada el mismo día
+  // Las marcadas el 22-dic-2026 también tienen fecha en el CRM.
+  assert.equal(cartera("2026-09-01", "2026-10-22", "2026-12-22T08:21:33Z"), 5_000_000);
+  assert.equal(cartera("2026-11-01", "2026-10-22", "2026-12-22T08:21:33Z"), 0);
+  assert.equal(cartera("2026-12-01", null, "2027-01-02T08:21:00Z"), 5_000_000); // sin fecha en el CRM: la de detección
 });

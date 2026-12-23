@@ -45,8 +45,8 @@ export const PRIMER_PERIODO_AUTOMATICO = "2026-11-01";
 /** Cuántos clientes en mora se destacan en el informe. */
 export const MAX_MORA_DESTACADA = 10;
 /**
- * Desde este día `cartera.retirado_at` dice cuándo desistió la venta. Las retiradas antes tienen todas
- * la fecha en que se empezó a marcar (22-dic-2026), aunque desistieron en meses anteriores.
+ * Desde este día `cartera.retirado_at` sirve de respaldo si el CRM no anotó el desistimiento. Las retiradas
+ * antes tienen todas la fecha en que se empezó a marcar (22-dic-2026), aunque desistieron en meses anteriores.
  */
 export const PRIMER_RETIRO_CON_FECHA = "2026-12-23";
 /** Por debajo de esto es un residuo de redondeo: suma en la mora, pero no es un cliente en mora. */
@@ -103,13 +103,35 @@ export function hoyColombia(ahora: Date = new Date()): string {
 export interface CuotaGen { payment_id: string; prospect_id: string; project_name: string | null; fecha: string | null; tipo: number | null; programado: number | null; motivo_retiro?: MotivoRetiro | null }
 /** `primera_vez_at`: cuándo la sincronización vio el pago por primera vez (null: antes de guardarse ese dato). */
 export interface AbonoGen { id: string; prospect_id: string; fecha: string | null; monto: number | null; motivo_retiro?: MotivoRetiro | null; primera_vez_at?: string | null }
-export interface VentaGen { prospect_id: string; cliente: string | null; module: string | null; project_name?: string | null; vigente?: boolean; retirado_at?: string | null; total_valor?: number | null }
+/** `desistio_el`: día del desistimiento según el CRM (`fechasDesistimiento`); `retirado_at`: cuándo lo detectó la sincronización. */
+export interface VentaGen { prospect_id: string; cliente: string | null; module: string | null; project_name?: string | null; vigente?: boolean; retirado_at?: string | null; desistio_el?: string | null; total_valor?: number | null }
 /**
  * Recibo anotado en la bitácora del CRM (sh_eventos con es_pago). `fecha` es la del
  * registro, a veces semanas después del pago; la bitácora también anota los recibos
  * eliminados («… ha sido eliminado») y los subsidios, que no son recaudo de cuota inicial.
  */
 export interface EventoPagoGen { prospect_id: string; fecha: string; monto: number | null; recibo?: string | null; contenido?: string | null }
+
+/** Anotación de la bitácora del CRM sobre el ciclo de venta. */
+export interface EventoCicloGen { prospect_id: string; fecha: string | null; contenido: string | null }
+
+const CAMBIO_CICLO = /ciclo de venta de '[^']*' a '\s*Ciclo (de|Desistido)\b/i;
+
+/**
+ * Día en que desistió cada venta, según su cambio de ciclo en el CRM. No sirve «inmueble … a disponible»:
+ * también se anota cuando el cliente se cambia de unidad. Si se reactivó y volvió a desistir, vale la última
+ * vez. La bitácora guarda la hora de Colombia rotulada como UTC: el día se toma tal cual, sin convertir.
+ */
+export function fechasDesistimiento(eventos: readonly EventoCicloGen[]): Map<string, string> {
+  const dia = new Map<string, string>();
+  for (const e of [...eventos].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""))) {
+    const ciclo = CAMBIO_CICLO.exec(e.contenido ?? "")?.[1].toLowerCase();
+    if (!e.fecha || !ciclo) continue;
+    if (ciclo === "de") dia.delete(e.prospect_id); // volvió a un ciclo de compra o venta
+    else if (!dia.has(e.prospect_id)) dia.set(e.prospect_id, e.fecha.slice(0, 10));
+  }
+  return dia;
+}
 
 const ELIMINADO = /ha sido eliminado/i;
 const SUBSIDIO = /subsidio/i;
@@ -303,8 +325,11 @@ export function generarInformeSmarthome(
   // 2. Programado, mora y saldo al corte. Sin ventas retiradas hasta el corte (ya no se cobraban) ni ventas
   // hechas después del corte (su separación es posterior): no existían al cierre del período.
   const posterior = (pid: string) => (primera.get(pid)?.fecha ?? "") > hasta;
-  // La sincronización corre de madrugada: lo que detecta hoy desistió ayer.
+  // Manda la fecha del CRM. Sin ella, la de detección: la sincronización corre de madrugada, así que
+  // lo que detecta hoy desistió ayer.
   const desistioDespues = (pid: string) => {
+    const real = venta.get(pid)?.desistio_el;
+    if (real) return real > hasta;
     const at = venta.get(pid)?.retirado_at, detectado = at ? hoyColombia(new Date(at)) : "";
     return detectado >= PRIMER_RETIRO_CON_FECHA && masDias(detectado, -1) > hasta;
   };

@@ -16,12 +16,14 @@ import {
 } from "@/lib/cartera/informes";
 import {
   PRIMER_PERIODO_AUTOMATICO,
+  fechasDesistimiento,
   generarInformeSmarthome,
   hoyColombia,
   rangoCorte,
   ultimoPeriodoCerrado,
   type AbonoGen,
   type CuotaGen,
+  type EventoCicloGen,
   type EventoPagoGen,
   type VentaGen,
 } from "@/lib/cartera/informeSmarthome";
@@ -75,10 +77,15 @@ async function leerSmarthome(supa: Supa): Promise<DatosSmarthome> {
   ]);
   // Pagos que el CRM registró para ventas retiradas: SmartHome ya no entrega su plan.
   const retiradas = ventas.filter((v) => v.vigente === false).map((v) => v.prospect_id);
-  const eventos = retiradas.length
-    ? await todas<EventoPagoGen>((d, h) => supa.from("sh_eventos").select("prospect_id, fecha, monto, recibo, contenido").eq("es_pago", true).gt("monto", 0).in("prospect_id", retiradas).order("fecha").range(d, h))
-    : [];
-  return { cuotas, abonos, ventas, eventos, sincronizado: (sync?.synced_at as string | undefined) ?? null };
+  // Y su cambio de ciclo, que dice qué día desistieron.
+  const [eventos, ciclos] = retiradas.length
+    ? await Promise.all([
+        todas<EventoPagoGen>((d, h) => supa.from("sh_eventos").select("prospect_id, fecha, monto, recibo, contenido").eq("es_pago", true).gt("monto", 0).in("prospect_id", retiradas).order("fecha").range(d, h)),
+        todas<EventoCicloGen>((d, h) => supa.from("sh_eventos").select("prospect_id, fecha, contenido").ilike("contenido", "%ciclo de venta de%").in("prospect_id", retiradas).order("event_id").range(d, h)),
+      ])
+    : [[], []];
+  const desistio = fechasDesistimiento(ciclos);
+  return { cuotas, abonos, ventas: ventas.map((v) => ({ ...v, desistio_el: desistio.get(v.prospect_id) ?? null })), eventos, sincronizado: (sync?.synced_at as string | undefined) ?? null };
 }
 
 /** ¿Hubo una sincronización después del día de corte? Sin ella faltarían los pagos del último día. */
