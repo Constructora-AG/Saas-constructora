@@ -1,6 +1,6 @@
 "use client";
 // ════════════════════════════════════════════════════════════════════
-// Tira de 12 meses «Referencia Smarthome» del cuadro anual (solo con el permiso).
+// Tira de meses «Referencia Smarthome» del cuadro anual (solo con el permiso).
 // Cada mes muestra ✓ si el recaudo real de Lotes coincide con Smarthome o la
 // diferencia; al pulsarlo se despliega el detalle y la posible causa.
 // La tabla completa queda detrás de «Ver tabla detallada».
@@ -47,7 +47,7 @@ export function TiraSmarthome({ meses, verTabla, onVerTabla }: { meses: MesTira[
       <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", justifyContent: "space-between" }}>
         <div>
           <h3 id={`${uid}-t`} className="section-title" style={{ margin: 0 }}>Referencia Smarthome · Lotes Reserva del Manantial</h3>
-          <span className="muted" style={{ fontSize: 12 }}>Recaudo real del informe frente a Smarthome (pagos de cuota inicial menos separaciones). Pulsa un mes para ver el detalle.</span>
+          <span className="muted" style={{ fontSize: 12 }}>Recaudo real del informe frente a Smarthome (pagos de cuota inicial menos separaciones), hasta octubre de 2026. Pulsa un mes para ver el detalle.</span>
         </div>
         {comparables.length > 0 && (
           <span className={`badge ${coinciden === comparables.length ? "ok" : "warn"}`}>

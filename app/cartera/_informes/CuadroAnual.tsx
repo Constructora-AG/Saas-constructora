@@ -17,6 +17,7 @@ import {
   type InformeResumen,
   type ResumenProyecto,
 } from "@/lib/cartera/informes";
+import { PRIMER_PERIODO_AUTOMATICO } from "@/lib/cartera/informeSmarthome";
 import { downloadBlob } from "@/lib/transporte/export";
 import { IconDownload } from "../../icons";
 import { COP, pct } from "./comun";
@@ -126,14 +127,14 @@ const fmt = (v: number | null, f: Formato) =>
 /** Totales de Smarthome por mes (Lotes Reserva del Manantial), de /api/cartera/informes/referencia?anio=. */
 interface MesSmarthome extends ComparacionSmarthome { periodo: string; recaudoReal: number; separacionesTotal: number; anticipado: number; nSeparaciones: number }
 
+/** Solo se comparan los meses digitados a mano: desde nov 2026 el informe ya sale de SmartHome. */
+const seCompara = (periodo: string) => periodo < PRIMER_PERIODO_AUTOMATICO;
+
 /** Bloque «Referencia Smarthome»: recaudo real del informe frente a Smarthome, mes a mes. */
-function bloqueSmarthome(c: Cuadro, meses: MesSmarthome[]): Bloque {
-  const hoy = new Date();
-  const mesActual = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}`;
-  // Meses futuros sin dato de Smarthome; meses sin informe, sin comparación.
+export function bloqueSmarthome(c: Cuadro, meses: MesSmarthome[]): Bloque {
   const sh = (campo: "recaudoReal" | "separacionesTotal" | "anticipado") =>
-    c.meses.map((m) => (m.periodo.slice(0, 7) > mesActual ? null : meses.find((x) => x.periodo === m.periodo)?.[campo] ?? null));
-  const informe = c.meses.map((m) => m.resumen?.proyectos.find((p) => p.proyecto === "lotes_manantial")?.real ?? null);
+    c.meses.map((m) => (seCompara(m.periodo) ? meses.find((x) => x.periodo === m.periodo)?.[campo] ?? null : null));
+  const informe = c.meses.map((m) => (seCompara(m.periodo) ? m.resumen?.proyectos.find((p) => p.proyecto === "lotes_manantial")?.real ?? null : null));
   const real = sh("recaudoReal");
   const dif = informe.map((v, k) => (v === null || real[k] === null ? null : (real[k] as number) - v));
   const comparables = dif.filter((d) => d !== null).length;
@@ -142,8 +143,8 @@ function bloqueSmarthome(c: Cuadro, meses: MesSmarthome[]): Bloque {
   return {
     titulo: "Referencia Smarthome · Lotes Reserva del Manantial",
     encabezado: "Concepto",
-    nota: `Recaudo real = pagos de cuota inicial del mes − separaciones (pagos a la primera cuota de cada venta). ${comparables ? `Coincide con el informe en ${coinciden} de ${comparables} meses.` : "Sin meses para comparar."} Aqua, Cascada Real, el programado y la cartera no se comparan.`,
-    columnaFinal: "Total año",
+    nota: `Recaudo real = pagos de cuota inicial del mes − separaciones (pagos a la primera cuota de cada venta). ${comparables ? `Coincide con el informe en ${coinciden} de ${comparables} meses.` : "Sin meses para comparar."} Aqua, Cascada Real, el programado y la cartera no se comparan.${c.meses.every((m) => seCompara(m.periodo)) ? "" : " Hasta octubre de 2026: desde noviembre el informe sale de SmartHome."}`,
+    columnaFinal: "Total comparado",
     filas: [
       { etiqueta: "Recaudo real · informe", valores: informe, final: suma(informe), formato: "cop" },
       { etiqueta: "Recaudo real · Smarthome", valores: real, final: suma(real), formato: "cop" },
@@ -188,7 +189,8 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
       setSh({ anio: a, estado: "error", meses: [], error: e instanceof Error ? e.message : "No se pudo consultar Smarthome" });
     }
   }, []);
-  useEffect(() => { if (puedeComparar) void cargarSh(anio); }, [puedeComparar, anio, cargarSh]);
+  const comparaAnio = puedeComparar && seCompara(`${anio}-01-01`);
+  useEffect(() => { if (comparaAnio) void cargarSh(anio); }, [comparaAnio, anio, cargarSh]);
   const bloqueSh = useMemo(() => (sh?.estado === "ok" && sh.anio === anio ? bloqueSmarthome(cuadro, sh.meses) : null), [sh, anio, cuadro]);
   const [verTablaSh, setVerTablaSh] = useState(false);
   // Datos de la tira de meses: la pista del servidor se muestra solo si corresponde a la misma diferencia.
@@ -200,7 +202,7 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
       const d = dif[k];
       const pista = d !== null && srv?.diferencia != null && Math.abs(srv.diferencia - d) < 1 ? srv.pista : null;
       return { periodo: m.periodo, informe: inf[k], smarthome: real[k], diferencia: d, separaciones: sep[k], anticipos: ant[k], pista };
-    });
+    }).filter((m) => seCompara(m.periodo));
   }, [bloqueSh, sh, cuadro]);
   // La referencia Smarthome va primero: es lo que más se consulta (también en el Excel).
   const todos = useMemo(() => (bloqueSh ? [bloqueSh, ...bloques] : bloques), [bloques, bloqueSh]);
@@ -277,7 +279,7 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
                     ) : MESES_CORTOS[k]}
                     {sePrepara(m.informe?.id) && (
                       <span style={{ display: "block", fontSize: 10, fontWeight: 600, color: "var(--warn)", textTransform: "none", letterSpacing: 0 }}>
-                        Abierto
+                        En preparación
                       </span>
                     )}
                   </th>
@@ -352,10 +354,10 @@ export function CuadroAnual({ informes, onAbrir, puedeComparar = false }: {
       )}
 
 
-      {puedeComparar && cuadro.mesesConInforme > 0 && sh?.estado === "cargando" && (
+      {comparaAnio && cuadro.mesesConInforme > 0 && sh?.estado === "cargando" && (
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>Consultando la referencia de Smarthome…</p>
       )}
-      {puedeComparar && sh?.estado === "error" && (
+      {comparaAnio && sh?.estado === "error" && (
         <div role="alert" style={{ fontSize: 12.5, color: "var(--high)" }}>
           No se pudo cargar la referencia de Smarthome: {sh.error}{" "}
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void cargarSh(anio)}>Reintentar</button>

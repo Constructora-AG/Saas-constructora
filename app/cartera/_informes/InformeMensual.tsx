@@ -10,12 +10,16 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ConfirmarEliminacion } from "@/app/components/ConfirmarEliminacion";
 import {
   EVENTO_INFORMES,
+  MESES,
+  SIN_BUSQUEDA,
   TEXTO_LIMITE_ADJUNTO,
+  buscarInformes,
   calcularResumen,
   enPreparacion,
   informeAnterior,
   nombrePeriodo,
   type AdjuntoInforme,
+  type BusquedaInformes,
   type InformeResumen,
 } from "@/lib/cartera/informes";
 import { IconAlert, IconChart, IconDownload } from "../../icons";
@@ -87,6 +91,8 @@ export function InformeMensual({ clientes, puedePreparar, puedeRevisar }: { clie
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  // Aquí y no en el historial: así se conserva al abrir un informe y volver a la lista.
+  const [busqueda, setBusqueda] = useState<BusquedaInformes>(SIN_BUSQUEDA);
   const [sucio, setSucio] = useState(false);
   // Al confirmar «descartar cambios», a dónde ir (null = cerrar el panel).
   const [descartarHacia, setDescartarHacia] = useState<Panel | undefined>(undefined);
@@ -209,8 +215,8 @@ export function InformeMensual({ clientes, puedePreparar, puedeRevisar }: { clie
   const corte = rangoCorte(periodo);
   // ¿Falta el informe del mes cerrado? (se avisa; normalmente lo genera la tarea diaria).
   const faltaDelMes = !cargando && !errorCarga && !informes.some((i) => i.periodo === periodo);
-  // Resultado frente a Smarthome (solo con el permiso) del último informe, que es el que se ve en la franja.
-  const visiblesSh = puedeRevisar && ultimo ? [ultimo] : [];
+  // Resultado frente a Smarthome (solo con el permiso) del último informe, si se digitó a mano: los generados ya son de SmartHome.
+  const visiblesSh = puedeRevisar && ultimo?.origen === "manual" ? [ultimo] : [];
   const claveSh = [...new Set(visiblesSh.map((i) => `${i.periodo}|${i.updated_at}`))].sort().join(",");
   const [sh, setSh] = useState<{ clave: string; difs: Map<string, number | null>; error: string | null } | null>(null);
   useEffect(() => {
@@ -346,7 +352,7 @@ export function InformeMensual({ clientes, puedePreparar, puedeRevisar }: { clie
               {panel.modo === "cuadro" ? (
                 <CuadroAnual informes={informes} onAbrir={abrir} puedeComparar={puedeRevisar} />
               ) : panel.modo === "historial" ? (
-                <Historial informes={informes} onAbrir={abrir} />
+                <Historial informes={informes} onAbrir={abrir} busqueda={busqueda} onBuscar={setBusqueda} />
               ) : panel.modo === "ver" && actual ? (
                 <InformeDetalle
                   key={actual.id + actual.updated_at}
@@ -398,14 +404,44 @@ export function InformeMensual({ clientes, puedePreparar, puedeRevisar }: { clie
   );
 }
 
-/** Lista de todos los informes (uno por mes), dentro del panel lateral. */
-export function Historial({ informes, onAbrir }: {
+/** Lista de todos los informes (uno por mes) con búsqueda por mes y año, dentro del panel lateral. */
+export function Historial({ informes, onAbrir, busqueda, onBuscar }: {
   informes: InformeResumen[];
   onAbrir: (i: InformeResumen) => void;
+  busqueda: BusquedaInformes;
+  onBuscar: (b: BusquedaInformes) => void;
 }) {
+  const anios = [...new Set(informes.map((i) => i.periodo.slice(0, 4)))].sort().reverse();
+  const visibles = buscarInformes(informes, busqueda);
+  const buscando = busqueda.mes !== "" || busqueda.anio !== "";
+  const buscado = [busqueda.mes && MESES[Number(busqueda.mes) - 1].toLowerCase(), busqueda.anio].filter(Boolean).join(" de ");
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <span className="muted" style={{ fontSize: 12.5 }}>Un informe por mes, del más reciente al más antiguo. Los subtotales e indicadores se calculan con las cifras de cada informe.</span>
+      {informes.length > 0 && (
+        <div role="search" aria-label="Buscar informe por mes y año" style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <label className="field">Mes
+            <select className="input" value={busqueda.mes} onChange={(e) => onBuscar({ ...busqueda, mes: e.target.value })}>
+              <option value="">Todos</option>
+              {MESES.map((m, k) => <option key={m} value={String(k + 1).padStart(2, "0")}>{m}</option>)}
+            </select>
+          </label>
+          <label className="field">Año
+            <select className="input" value={busqueda.anio} onChange={(e) => onBuscar({ ...busqueda, anio: e.target.value })}>
+              <option value="">Todos</option>
+              {anios.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </label>
+          {buscando && <button type="button" className="btn btn-ghost" onClick={() => onBuscar(SIN_BUSQUEDA)}>Ver todos</button>}
+          <span role="status" style={{ fontSize: 12.5, color: "var(--text-2)", paddingBottom: 9 }}>
+            {buscando && `${visibles.length} de ${informes.length} informes`}
+          </span>
+        </div>
+      )}
+      {/* Fuera de la tabla: en pantallas angostas la tabla se desplaza y cortaría el mensaje. */}
+      {informes.length > 0 && visibles.length === 0 ? (
+        <p style={{ margin: 0, fontSize: 13.5, color: "var(--text-2)" }}>No hay informe de {buscado}. Elige otro mes o usa «Ver todos».</p>
+      ) : (
       <div className="table-wrap table-scroll">
         <table className="clean" aria-label="Informes mensuales de cartera">
           <thead>
@@ -421,7 +457,7 @@ export function Historial({ informes, onAbrir }: {
           </thead>
           <tbody>
             {informes.length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 18 }}>Aún no hay informes registrados.</td></tr>}
-            {informes.map((i) => {
+            {visibles.map((i) => {
               const s = calcularResumen(i.cifras, i.separaciones, i.origen).subtotal;
               return (
                 <tr key={i.id}>
@@ -443,6 +479,7 @@ export function Historial({ informes, onAbrir }: {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }

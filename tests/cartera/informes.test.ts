@@ -12,6 +12,7 @@ import {
   informeAnterior,
   construirCuadroAnual,
   variacionAtipica,
+  buscarInformes,
   enPreparacion,
   faltantesDelInforme,
   pendientesDeUsuario,
@@ -275,4 +276,30 @@ test("el contador del menú dice qué le toca a cada quien", () => {
   assert.deepEqual(pendientesDeUsuario({ porEnviar: 0, porRevisar: 0 }), { n: 0, texto: "" });
   assert.deepEqual(pendientesDeUsuario({ porEnviar: 1, porRevisar: 0 }), { n: 1, texto: "1 informe de cartera por aprobar y enviar" });
   assert.deepEqual(pendientesDeUsuario({ porEnviar: 0, porRevisar: 2 }), { n: 2, texto: "2 informes de cartera por revisar" });
+});
+
+test("el cuadro anual compara con SmartHome solo hasta octubre de 2026", async () => {
+  const { bloqueSmarthome } = await import("@/app/cartera/_informes/CuadroAnual");
+  const lotes = (recaudo_pagado: number) => [{ proyecto: "lotes_manantial" as const, recaudo_pagado, recaudo_programado: 0, mora: 0, cartera_total: 0 }];
+  const cuadro = construirCuadroAnual([
+    { id: "o", periodo: "2026-10-01", cifras: lotes(100), separaciones: [], origen: "manual" },
+    { id: "n", periodo: "2026-11-01", cifras: lotes(500), separaciones: [], origen: "smarthome" },
+  ], 2026);
+  const sh = (periodo: string, recaudoReal: number) => ({ periodo, recaudoReal, separacionesTotal: 10, anticipado: 5, nSeparaciones: 1, informeReal: null, diferencia: null, pista: null });
+  const b = bloqueSmarthome(cuadro, [sh("2026-10-01", 130), sh("2026-11-01", 900)]);
+  const [informe, real, dif, separaciones] = b.filas;
+  assert.deepEqual([informe.valores[9], real.valores[9], dif.valores[9]], [100, 130, 30]);
+  for (const f of b.filas) assert.deepEqual(f.valores.slice(10), [null, null], f.etiqueta);
+  assert.deepEqual([informe.final, real.final, separaciones.final], [100, 130, 10]); // los totales tampoco suman noviembre
+  assert.match(b.nota, /en 0 de 1 meses/);
+});
+
+test("el historial se busca por mes, por año o por ambos", () => {
+  const xs = ["2027-01-01", "2026-12-01", "2026-01-01"].map((periodo) => ({ periodo }));
+  const buscar = (mes: string, anio: string) => buscarInformes(xs, { mes, anio }).map((i) => i.periodo);
+  assert.deepEqual(buscar("", ""), ["2027-01-01", "2026-12-01", "2026-01-01"]);
+  assert.deepEqual(buscar("01", ""), ["2027-01-01", "2026-01-01"]);
+  assert.deepEqual(buscar("", "2026"), ["2026-12-01", "2026-01-01"]);
+  assert.deepEqual(buscar("01", "2026"), ["2026-01-01"]);
+  assert.deepEqual(buscar("12", "2027"), []);
 });

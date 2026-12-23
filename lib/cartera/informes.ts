@@ -173,7 +173,7 @@ export const COLUMNAS_LISTA =
 
 // ── Periodo ─────────────────────────────────────────────────────────
 
-const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+export const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
 /** "2026-10" o "2026-10-01" → "2026-10-01"; null si no es un mes válido. */
 export function periodoDesdeMes(v: unknown): string | null {
@@ -190,6 +190,14 @@ export function nombrePeriodo(periodo: string): string {
   const m = /^(\d{4})-(\d{2})/.exec(periodo);
   if (!m) return periodo;
   return `${MESES[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/** Búsqueda del historial: «mes» 01-12 y «anio» AAAA; vacío = cualquiera. */
+export interface BusquedaInformes { mes: string; anio: string }
+export const SIN_BUSQUEDA: BusquedaInformes = { mes: "", anio: "" };
+
+export function buscarInformes<T extends Pick<InformeResumen, "periodo">>(informes: T[], { mes, anio }: BusquedaInformes): T[] {
+  return informes.filter((i) => (!anio || i.periodo.slice(0, 4) === anio) && (!mes || i.periodo.slice(5, 7) === mes));
 }
 
 // ── Cálculos ────────────────────────────────────────────────────────
