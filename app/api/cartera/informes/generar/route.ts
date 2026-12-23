@@ -71,7 +71,7 @@ async function leerSmarthome(supa: Supa): Promise<DatosSmarthome> {
   const [cuotas, abonos, ventas] = await Promise.all([
     todas<CuotaGen>((d, h) => supa.from("sh_cuotas").select("payment_id, prospect_id, project_name, fecha, tipo, programado, motivo_retiro").order("payment_id").range(d, h)),
     todas<AbonoGen>((d, h) => supa.from("sh_abonos").select("id, prospect_id, fecha, monto, motivo_retiro, primera_vez_at").order("id").range(d, h)),
-    todas<VentaGen>((d, h) => supa.from("cartera").select("prospect_id, cliente, module, project_name, vigente, total_valor").order("prospect_id").range(d, h)),
+    todas<VentaGen>((d, h) => supa.from("cartera").select("prospect_id, cliente, module, project_name, vigente, retirado_at, total_valor").order("prospect_id").range(d, h)),
   ]);
   // Pagos que el CRM registró para ventas retiradas: SmartHome ya no entrega su plan.
   const retiradas = ventas.filter((v) => v.vigente === false).map((v) => v.prospect_id);

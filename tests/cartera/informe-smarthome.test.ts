@@ -234,3 +234,26 @@ test("las siete ventas de Aqua por desistir van aparte, sus pagos sí son recaud
   assert.equal(dL.porDesistir.ventas, 0);
   assert.equal(VENTAS_POR_DESISTIR.size, 7);
 });
+
+test("un desistimiento posterior al cierre no cambia el mes: la venta existía y debía", () => {
+  // La sincronización (3 a. m. en Colombia) detecta por la mañana lo que desistió el día anterior.
+  const generar = (periodo: string, retirado_at: string | null) => generarInformeSmarthome(periodo, [
+    cuota("s0", "S", L, "2026-10-01", 2_000_000, 0, "venta_retirada"), cuota("s1", "S", L, "2026-12-15", 5_000_000, 0, "venta_retirada"),
+    cuota("s2", "S", L, "2027-02-15", 8_000_000, 0, "venta_retirada"), cuota("s5", "S", L, "2027-06-01", 30_000_000, 5, "venta_retirada"),
+    cuota("sv", "S", L, "2026-12-15", 5_000_000, 0, "retirado_del_plan"), // versión vieja del plan: nunca cuenta
+  ], [pago("s0", "S", "2026-10-01", 2_000_000, 1, "venta_retirada")],
+  [{ prospect_id: "S", cliente: "Sara Desiste", module: "MANZANA 4 LOTE 24", project_name: L, vigente: false, retirado_at }], null);
+  const lotes = (r: ReturnType<typeof generar>) => { const c = r.cifras.find((x) => x.proyecto === "lotes_manantial")!; return [c.recaudo_programado, c.mora, c.cartera_total]; };
+
+  const despues = generar("2026-12-01", "2027-01-02T08:21:00Z"); // desistió el 1 de enero
+  assert.deepEqual(lotes(despues), [5_000_000, 5_000_000, 13_000_000]);
+  assert.deepEqual(despues.mora_destacada.map((m) => m.prospect_id), ["S"]);
+  assert.equal(despues.detalle.proyectos.find((p) => p.proyecto === "lotes_manantial")!.creditoSaldo, 30_000_000);
+
+  assert.deepEqual(lotes(generar("2026-12-01", "2027-01-01T08:21:00Z")), [0, 0, 0]); // desistió el 31: ya no era deuda al cierre
+  assert.deepEqual(lotes(generar("2027-01-01", "2027-01-02T08:21:00Z")), [0, 0, 0]); // el mes en que desistió
+  // Las retiradas el 22-dic-2026 son de antes, sin fecha conocida: no se reviven.
+  assert.deepEqual(lotes(generar("2026-11-01", "2026-12-22T08:21:33Z")), [0, 0, 0]);
+  assert.deepEqual(lotes(generar("2026-11-01", "2026-12-23T08:21:40Z")), [0, 0, 13_000_000]);
+  assert.deepEqual(lotes(generar("2026-12-01", null)), [0, 0, 0]);
+});

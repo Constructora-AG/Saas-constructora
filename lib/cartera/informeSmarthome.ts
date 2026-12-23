@@ -22,13 +22,15 @@
 //   Venta de contado (solo Aqua): sin crédito y con un plan que cubre el valor de la
 //   venta. Va aparte, porque un solo apartamento multiplicaría el recaudo del mes: no suma
 //   en recaudo, separaciones ni programado. Lo que falte por pagar sí es mora y cartera.
+//   Una venta que desistió después del cierre sí cuenta en ese mes: existía y debía. Si no, un
+//   desistimiento borraría la mora y subiría el cumplimiento de un mes ya terminado.
 //   Ventas por desistir (VENTAS_POR_DESISTIR): lo que deben no suma en programado, mora ni
 //   cartera y se informa aparte. Sus pagos sí son recaudo: el dinero entró.
 //   El crédito (tipo 5: desembolso del banco u otra financiación) va aparte,
 //   informativo. Las cesantías (tipo 3) cuentan como cuota inicial. El subsidio
 //   (tipo 2) no entra, porque lo paga un tercero: lo que falta por llegar se
 //   informa aparte, como dato ajeno al mes. Lo retirado del plan no cuenta; las
-//   cuotas de una venta retirada no son deuda, pero sus pagos sí entran en su período.
+//   cuotas de una venta retirada antes del cierre no son deuda, pero sus pagos sí entran en su período.
 //   SmartHome deja de entregar una venta desistida (getCustomerPaymentSummary
 //   responde FAIL_INVALIDUSER), así que lo que pague después solo queda en la
 //   bitácora del CRM: se avisa en el respaldo, sin sumarlo.
@@ -42,6 +44,11 @@ import { cuentaEnSmarthome, type MotivoRetiro } from "@/lib/smarthome/vigencia";
 export const PRIMER_PERIODO_AUTOMATICO = "2026-11-01";
 /** Cuántos clientes en mora se destacan en el informe. */
 export const MAX_MORA_DESTACADA = 10;
+/**
+ * Desde este día `cartera.retirado_at` dice cuándo desistió la venta. Las retiradas antes tienen todas
+ * la fecha en que se empezó a marcar (22-dic-2026), aunque desistieron en meses anteriores.
+ */
+export const PRIMER_RETIRO_CON_FECHA = "2026-12-23";
 /** Por debajo de esto es un residuo de redondeo: suma en la mora, pero no es un cliente en mora. */
 export const MIN_MORA_CLIENTE = 1_000;
 /** «Por revisar»: ventas con mora más antigua que esto que, aun así, pagaron hace poco. */
@@ -50,7 +57,8 @@ export const DIAS_PAGO_RECIENTE = 60;
 /**
  * Ventas de Aqua que van a desistir, según cartera (22-dic-2026), aunque SmartHome aún las da por
  * vigentes. Es una lista cerrada por venta (prospect_id) y no por torre: así una venta nueva en esas
- * torres, o en el mismo apartamento, sí cuenta. Quitar cada una cuando SmartHome la marque desistida.
+ * torres, o en el mismo apartamento, sí cuenta. Quitar cada una cuando SmartHome la marque desistida y
+ * estén aprobados los informes anteriores: en esos meses sigue contando como venta existente.
  */
 export const VENTAS_POR_DESISTIR: ReadonlySet<string> = new Set([
   "65879441-aa92-43a0-b57e-210e30d5a7e3", // torre 3 apto 112
@@ -95,7 +103,7 @@ export function hoyColombia(ahora: Date = new Date()): string {
 export interface CuotaGen { payment_id: string; prospect_id: string; project_name: string | null; fecha: string | null; tipo: number | null; programado: number | null; motivo_retiro?: MotivoRetiro | null }
 /** `primera_vez_at`: cuándo la sincronización vio el pago por primera vez (null: antes de guardarse ese dato). */
 export interface AbonoGen { id: string; prospect_id: string; fecha: string | null; monto: number | null; motivo_retiro?: MotivoRetiro | null; primera_vez_at?: string | null }
-export interface VentaGen { prospect_id: string; cliente: string | null; module: string | null; project_name?: string | null; vigente?: boolean; total_valor?: number | null }
+export interface VentaGen { prospect_id: string; cliente: string | null; module: string | null; project_name?: string | null; vigente?: boolean; retirado_at?: string | null; total_valor?: number | null }
 /**
  * Recibo anotado en la bitácora del CRM (sh_eventos con es_pago). `fecha` es la del
  * registro, a veces semanas después del pago; la bitácora también anota los recibos
@@ -292,15 +300,20 @@ export function generarInformeSmarthome(
     });
   }
 
-  // 2. Programado, mora y saldo al corte. Sin ventas retiradas (ya no se cobran) ni ventas
+  // 2. Programado, mora y saldo al corte. Sin ventas retiradas hasta el corte (ya no se cobraban) ni ventas
   // hechas después del corte (su separación es posterior): no existían al cierre del período.
   const posterior = (pid: string) => (primera.get(pid)?.fecha ?? "") > hasta;
+  // La sincronización corre de madrugada: lo que detecta hoy desistió ayer.
+  const desistioDespues = (pid: string) => {
+    const at = venta.get(pid)?.retirado_at, detectado = at ? hoyColombia(new Date(at)) : "";
+    return detectado >= PRIMER_RETIRO_CON_FECHA && masDias(detectado, -1) > hasta;
+  };
   const aparte = new Set<string>(); // ventas por desistir
   const subsidios = new Map<ProyectoInforme, { prospect_id: string; programado: number; pagado: number }[]>();
   const porVenta = new Map<string, { proyecto: ProyectoInforme; cuotas: { fecha: string | null; programado: number }[]; pagado: number }>();
   for (const c of cuotas) {
     const p = proyectoDeSmarthome(c.project_name);
-    if (!p || c.motivo_retiro === "venta_retirada" || posterior(c.prospect_id)) continue;
+    if (!p || (c.motivo_retiro === "venta_retirada" && !desistioDespues(c.prospect_id)) || posterior(c.prospect_id)) continue;
     const prog = c.programado ?? 0, pagado = alCorte.get(c.payment_id) ?? 0;
     const { c: cf, d } = cifra(p);
     const desiste = VENTAS_POR_DESISTIR.has(c.prospect_id);
